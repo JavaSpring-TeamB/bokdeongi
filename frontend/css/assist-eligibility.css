@@ -17,25 +17,28 @@
 .assist-info, .assist-status, .assist-question { padding: var(--space-md); border-radius: var(--radius-lg); }
 .assist-info { display: flex; gap: var(--space-sm); background: var(--color-primary-light); font-size: var(--font-size-caption); }
 .assist-eligibility-stage .assist-info { font-size: var(--font-size-description); }
-.assist-eligibility-stage .assist-card { margin-top: var(--space-md); }
+.assist-eligibility-stage .assist-card { margin-top: var(--space-md); padding: var(--space-lg); border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
 .assist-card h2 { margin: 0 0 var(--space-md); font-size: var(--font-size-card-title); }
 .assist-table-wrap { overflow-x: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
-.assist-table { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; font-size: var(--font-size-card-title); }
-.assist-table th, .assist-table td { padding: var(--space-md); border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: top; }
+.assist-table { width: 100%; min-width: 720px; border-collapse: collapse; table-layout: fixed; font-size: var(--font-size-description); line-height: 1.5; }
+.assist-table th, .assist-table td { padding: var(--space-sm) var(--space-md); border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: middle; overflow-wrap: anywhere; word-break: keep-all; }
 .assist-table thead { background: var(--color-surface); color: var(--color-text-secondary); }
+.assist-table thead th:first-child { width: 26%; }
+.assist-table thead th:nth-child(2) { width: 38%; }
 .assist-table tbody tr:last-child th, .assist-table tbody tr:last-child td { border-bottom: 0; }
 .assist-eligibility-stage .assist-table th:nth-child(3), .assist-eligibility-stage .assist-table td.assist-table__status { width: 16%; text-align: center; }
 .assist-eligibility-stage .assist-table th:nth-child(4), .assist-eligibility-stage .assist-table td.assist-table__evidence { width: 20%; text-align: center; }
 .assist-eligibility-stage .assist-table__status, .assist-eligibility-stage .assist-table__evidence { vertical-align: middle; }
 .assist-eligibility-stage .assist-table__evidence .text-button { margin-inline: auto; }
-.assist-eligibility-stage .assist-table .status-badge, .assist-eligibility-stage .assist-table .text-button { font-size: var(--font-size-card-title); }
-.assist-eligibility-stage .assist-table .text-button { min-height: 50px; }
+.assist-eligibility-stage .assist-table .status-badge, .assist-eligibility-stage .assist-table .text-button { font-size: var(--font-size-caption); }
+.assist-eligibility-stage .assist-table .text-button { min-height: 34px; white-space: normal; }
 .assist-eligibility-stage .assist-table__data-row.is-expanded > th, .assist-eligibility-stage .assist-table__data-row.is-expanded > td { border-bottom: 0; }
-.assist-eligibility-stage .assist-evidence-row td { padding: 0 var(--space-md) var(--space-md); border-bottom: 1px solid var(--color-border); text-align: right; }
+.assist-eligibility-stage .assist-evidence-row td { padding: var(--space-sm) var(--space-md) var(--space-md); border-bottom: 1px solid var(--color-border); text-align: left; }
 .assist-eligibility-stage .assist-evidence-row:last-child td { border-bottom: 0; }
-.status-badge { display: inline-flex; padding: 3px 8px; border-radius: 999px; font-weight: 700; }
+.status-badge { display: inline-flex; min-height: 28px; align-items: center; justify-content: center; padding: 3px 10px; border-radius: 999px; font-weight: 700; text-align: center; }
 .status-badge.success { background: var(--color-primary-light); color: var(--color-primary); }
 .status-badge.warning { background: var(--color-warning-light); color: var(--color-warning); }
+.assist-eligibility-stage .assist-table .status-badge[data-condition-status="NOT_MET"] { background: var(--color-status-red-bg, color-mix(in srgb, var(--color-danger) 12%, var(--color-white))); color: var(--color-status-red-text, var(--color-danger-text)); }
 .evidence { margin: 0; color: var(--color-text-secondary); }
 .assist-eligibility-stage .status-badge { font-size: var(--font-size-caption); line-height: 1.4; }
 .assist-eligibility-stage .assist-question { margin-top: var(--space-lg); padding: 0 var(--space-md) var(--space-md); border: 1px solid var(--color-warning); background: var(--color-warning-light); }
@@ -48,6 +51,8 @@
 .assist-eligibility-stage .assist-agency-guidance strong { display: block; margin-bottom: var(--space-xs); color: var(--color-text); }
 .assist-eligibility-stage .assist-agency-guidance p { margin: 0; }
 .assist-eligibility-stage .assist-answer-summary { margin: var(--space-md) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-description); }
+.assist-eligibility-stage .assist-card > h2 { margin-bottom: var(--space-sm); }
+.assist-eligibility-stage .assist-card > .assist-answer-summary { margin: 0 0 var(--space-md); }
 .assist-check-guidance { margin-top: var(--space-md); padding: var(--space-md); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-white); font-size: var(--font-size-description); }
 .assist-check-guidance p { margin: var(--space-xs) 0; }
 .assist-check-guidance .bk-btn { margin-top: var(--space-xs); }

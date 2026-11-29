@@ -5,6 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'home.js'), 'utf8');
+const homeHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 function hooks(elements = {}) {
   const window = {
@@ -20,7 +21,7 @@ function hooks(elements = {}) {
   };
   const context = { window, document, URLSearchParams, Date, Number, String, Array, Object, Error, Promise, console };
   vm.createContext(context);
-  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderWeeklySummary, loadHomeActivity, chooseWeeklyBenefits, showOtherWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
+  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderWeeklySummary, renderHome, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
   return context.__testHooks;
 }
 
@@ -107,6 +108,25 @@ function validSummary() {
   };
 }
 
+test('shows the guest introduction only when unauthenticated and restores the dashboard after login', () => {
+  const guest = { hidden: true };
+  const dashboard = { hidden: false };
+  const api = hooks({ '.home-guest': guest, '.home-dashboard': dashboard });
+  const introduction = homeHtml.match(/<section class="container home-guest"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(introduction);
+  assert.equal((introduction.match(/class="home-guest__feature"/g) || []).length, 6);
+  assert.match(introduction, /href="login\.html">로그인하기<\/a>/);
+  assert.match(introduction, /href="signup-account\.html">회원가입<\/a>/);
+  api.authState.status = 'unauthenticated';
+  api.renderHome();
+  assert.equal(guest.hidden, false);
+  assert.equal(dashboard.hidden, true);
+  api.authState.status = 'authenticated';
+  api.renderHome();
+  assert.equal(guest.hidden, true);
+  assert.equal(dashboard.hidden, false);
+});
+
 test('accepts the HOME-01 DTO shape including nullable monetary fields', () => {
   assert.equal(hooks().isHomeSummaryResponse(validSummary()), true);
 });
@@ -143,6 +163,15 @@ test('renders the four server-provided top-level eligibility counts including re
   assert.match(markup, />0건</);
   assert.match(markup, />5건</);
   assert.match(markup, />12건</);
+  assert.match(hooks().eligibilityStatisticsMarkup({ totalCount: 1234, eligibleCount: 0, conditionalCount: 0, ineligibleCount: 0 }), />1,234건</);
+});
+
+test('places recommendation reasons below the title and separates closing dates from D-day tags', () => {
+  const { benefitLink } = hooks();
+  const item = { benefitId: 7, title: '긴 혜택 & 안내' };
+  assert.match(benefitLink(item, '추천 <사유>'), /<strong class="benefit-summary__title">긴 혜택 &amp; 안내<\/strong><span class="benefit-summary__reason">추천 &lt;사유&gt;<\/span>/);
+  assert.match(benefitLink(item, '2026-11-30', 2), /<span class="benefit-summary__date">2026-11-30<\/span><strong class="benefit-summary__d-day">D-2<\/strong>/);
+  assert.match(benefitLink(item, '추천 사유'), /href="benefit-detail\.html\?id=7"/);
 });
 
 test('keeps profile incomplete and eligibility updating states distinct from a completed zero-result summary', () => {
@@ -214,8 +243,8 @@ test('renders HOME-02 counts, period, and linked newly eligible benefits from se
   assert.match(weekly.innerHTML, /benefit-detail\.html\?id=17/);
   assert.match(weekly.innerHTML, /&fromHomeActivity=1/);
   assert.match(weekly.innerHTML, /청년 월세 지원/);
-  assert.match(weekly.innerHTML, /새로 해당/);
-  assert.match(weekly.innerHTML, /미확인 혜택 1건 · 현재 1건 표시/);
+  assert.match(weekly.innerHTML, /아직 확인하지 않은 해당 혜택/);
+  assert.doesNotMatch(weekly.innerHTML, /<span>새로 해당<\/span>|미확인 혜택 1건 · 현재 1건 표시/);
   assert.match(weekly.innerHTML, /맞춤 혜택 더 보기/);
   assert.match(weekly.innerHTML, /data-weekly-detail="closingSoon"/);
   assert.doesNotMatch(weekly.innerHTML, /data-weekly-detail="newEligible"|data-weekly-detail="changed"/);
@@ -228,7 +257,7 @@ test('renders the actual empty state when HOME-02 has no unseen eligible benefit
   payload.weeklySummary.visible = false;
   const markup = api.weeklyActivityMarkup(payload);
   assert.match(markup, /아직 확인하지 않은 해당 혜택이 없어요/);
-  assert.match(markup, /미확인 혜택 0건/);
+  assert.doesNotMatch(markup, /미확인 혜택 0건 · 현재 0건 표시/);
 });
 
 test('limits the unseen eligible list to the actual 0, 1, and 4 item response sizes', () => {
@@ -239,11 +268,11 @@ test('limits the unseen eligible list to the actual 0, 1, and 4 item response si
     const markup = api.weeklyActivityMarkup(payload);
     assert.equal((markup.match(/class="benefit-summary__link weekly-new-benefit"/g) || []).length, size);
     assert.doesNotMatch(markup, /data-weekly-more/);
-    assert.match(markup, new RegExp(`미확인 혜택 ${size}건 · 현재 ${size}건 표시`));
+    assert.doesNotMatch(markup, /미확인 혜택 \d+건 · 현재 \d+건 표시|<span>새로 해당<\/span>/);
   }
 });
 
-test('selects at most four randomly and changes to non-overlapping benefits without another request', () => {
+test('selects at most four unseen benefits without the removed controls', () => {
   const weekly = { innerHTML: '' };
   const api = hooks({ '#weekly-summary': weekly, '#weekly-period': { textContent: '' } });
   api.authState.status = 'authenticated';
@@ -256,16 +285,8 @@ test('selects at most four randomly and changes to non-overlapping benefits with
   const first = [...weekly.innerHTML.matchAll(/benefit-detail\.html\?id=(\d+)/g)].map((match) => match[1]);
   assert.equal(first.length, 4);
   assert.equal(new Set(first).size, 4);
-  assert.match(weekly.innerHTML, /미확인 혜택 278건 · 현재 4건 표시/);
-  assert.match(weekly.innerHTML, /data-weekly-more/);
-  let requests = 0;
-  api.window.BokdeongiAuth = { authenticatedFetch: async () => { requests += 1; } };
-  api.showOtherWeeklyBenefits();
-  const second = [...weekly.innerHTML.matchAll(/benefit-detail\.html\?id=(\d+)/g)].map((match) => match[1]);
-  assert.equal(second.length, 4);
-  assert.equal(new Set(second).size, 4);
-  assert.equal(second.some((id) => first.includes(id)), false);
-  assert.equal(requests, 0);
+  assert.doesNotMatch(weekly.innerHTML, /미확인 혜택 278건 · 현재 4건 표시|data-weekly-more|<span>새로 해당<\/span>/);
+  assert.match(weekly.innerHTML, /href="benefit-recommend\.html">맞춤 혜택 더 보기<\/a>/);
   assert.match(weekly.innerHTML, />300건</);
 });
 

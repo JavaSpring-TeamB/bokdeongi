@@ -1,12 +1,12 @@
 .signup-complete__shell { grid-template-columns: minmax(0, 840px); justify-content: center; }
-.signup-complete__card { min-height: 500px; padding: var(--space-lg); }
-#signup-flow-card > [data-signup-step="complete"] > .signup-steps { display: none; }
+.signup-complete__card { display: flex; min-height: 500px; flex-direction: column; padding: var(--space-lg); }
 .signup-complete__card .assist-step.is-complete { color: var(--color-primary-text); }
 .signup-complete__card .assist-step.is-complete .assist-step__icon { background: var(--color-primary); color: var(--color-on-primary); }
-.signup-complete__message { display: grid; max-width: 520px; min-height: 370px; place-content: center; justify-items: center; margin: 0 auto; text-align: center; }
-.signup-complete__check { display: grid; width: 64px; height: 64px; place-items: center; margin-bottom: var(--space-md); border-radius: 50%; background: var(--color-primary-light); color: var(--color-primary); font-size: 2rem; font-weight: 700; }
-.signup-complete__message h1 { margin: 0; font-size: var(--font-size-page-title); }
-.signup-complete__message p { margin: var(--space-sm) 0 var(--space-xl); color: var(--color-text-secondary); font-size: var(--font-size-description); }
-.signup-complete__home { min-width: min(100%, 340px); border: 1px solid var(--color-primary); background: var(--color-primary); color: var(--color-on-primary); }
+.signup-complete__message { display: grid; width: min(100%, 620px); min-height: 290px; flex: 1; align-content: center; justify-items: center; gap: var(--space-sm); margin: 0 auto; padding: var(--space-md) 0; text-align: center; }
+.signup-complete__check { display: grid; width: 72px; height: 72px; place-items: center; margin-bottom: var(--space-sm); border-radius: 50%; background: var(--color-primary); color: var(--color-on-primary); font-size: 2.25rem; font-weight: 700; line-height: 1; }
+.signup-complete__message h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.3; overflow-wrap: anywhere; }
+.signup-complete__message p { max-width: 42ch; margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-description); line-height: 1.55; }
+.signup-complete__message .signup-profile__notice { max-width: 100%; }
+.signup-complete__home { width: min(100%, 340px); min-width: 0; min-height: 50px; margin-top: var(--space-md); padding: 10px var(--space-md); border: 1px solid var(--color-primary); border-radius: 999px; background: var(--color-primary); color: var(--color-on-primary); line-height: 1.3; text-align: center; white-space: normal; }
 .signup-complete__home:hover { background: var(--color-primary-hover); }
-@media (max-width: 600px) { .signup-complete__card { min-height: 440px; } .signup-complete__message { min-height: 310px; } .signup-complete__message h1 { font-size: var(--font-size-card-title); } .signup-complete__check { width: 56px; height: 56px; font-size: 1.75rem; } .signup-complete__home { width: 100%; } }
+@media (max-width: 600px) { .signup-complete__card { min-height: 440px; } .signup-complete__message { min-height: 260px; } .signup-complete__message h1 { font-size: var(--font-size-card-title); } .signup-complete__check { width: 64px; height: 64px; font-size: 2rem; } .signup-complete__home { width: 100%; } }

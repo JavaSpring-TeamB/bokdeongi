@@ -112,6 +112,7 @@
 }
 
 .review-document--no-action { grid-template-columns: minmax(0, 1fr) max-content; }
+.review-document--no-status { grid-template-columns: minmax(0, 1fr); }
 
 .review-document.is-selected {
     border-color: var(--color-primary);
@@ -200,11 +201,6 @@
 .status-badge.pending {
     background: var(--color-warning-light);
     color: var(--color-warning);
-}
-
-.review-document:is([data-document-row^="form:"], [data-document-row^="unknown:"]) .status-badge.pending {
-    background: var(--color-surface);
-    color: var(--color-text);
 }
 
 .review-detail__file {
