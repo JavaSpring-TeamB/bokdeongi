@@ -301,17 +301,61 @@ function setupConsentDialog(){const dialog=$('#consent-dialog'),title=$('#consen
 function radio(n){return document.querySelector(`[name="${n}"]:checked`)?.value||'';} function codes(g){const a=[...document.querySelectorAll(`[data-exclusive-group="${g}"] input:checked`)];return !a.length?null:a.some(i=>i.dataset.none!==undefined)?[]:[...new Set(a.map(i=>i.value))];} function collectStatusCodes(){return [...new Set(STATUS_GROUPS.flatMap(group=>codes(group)||[]))];}
 function incomeDigits(value){return String(value||'').replace(/\D/g,'');}
 function formatIncomeAmount(input){const digitCount=incomeDigits(input.value.slice(0,input.selectionStart??input.value.length)).length,digits=incomeDigits(input.value),formatted=digits.replace(/\B(?=(\d{3})+(?!\d))/g,',');input.value=formatted;let cursor=0,seen=0;while(cursor<formatted.length&&seen<digitCount){if(/\d/.test(formatted[cursor]))seen+=1;cursor+=1;}input.setSelectionRange?.(cursor,cursor);}
+const profileFieldErrors=new Map();
+function clearProfileFieldError(key){
+ const entry=profileFieldErrors.get(key);if(!entry)return;
+ entry.wrapper.classList.remove('has-error');entry.message.remove();
+ entry.controls.forEach(({control,invalid,describedby})=>{if(invalid===null)control.removeAttribute('aria-invalid');else control.setAttribute('aria-invalid',invalid);if(describedby===null)control.removeAttribute('aria-describedby');else control.setAttribute('aria-describedby',describedby);});
+ profileFieldErrors.delete(key);
+}
+function showProfileFieldErrors(issues){
+ [...profileFieldErrors.keys()].forEach(clearProfileFieldError);
+ let first=null;
+ issues.forEach(({key,selector,message,valid,group})=>{
+  if(!selector||!document.createElement)return;
+  const target=$(selector),wrapper=target?.closest('.signup-form-control, .signup-profile__choice, .signup-profile__code-group');
+  if(!wrapper||wrapper.hidden)return;
+  const error=document.createElement('p'),id=`profile-field-error-${key}`,inputs=group?[...wrapper.querySelectorAll('input')]:[target];
+  error.id=id;error.className='signup-profile__field-error';error.textContent=message;
+  const controls=inputs.map(control=>({control,invalid:control.getAttribute('aria-invalid'),describedby:control.getAttribute('aria-describedby')}));
+  inputs.forEach(control=>{control.setAttribute('aria-invalid','true');control.setAttribute('aria-describedby',[control.getAttribute('aria-describedby'),id].filter(Boolean).join(' '));});
+  wrapper.classList.add('has-error');if(group)wrapper.appendChild(error);else target.insertAdjacentElement('afterend',error);
+  profileFieldErrors.set(key,{wrapper,message:error,controls,valid});
+  if(!first&&!target.disabled)first={target,wrapper};
+ });
+ if(first){first.wrapper.scrollIntoView?.({behavior:'smooth',block:'center'});first.target.focus?.({preventScroll:true});}
+}
+function updateProfileFieldError(event){for(const [key,entry] of profileFieldErrors){if(entry.wrapper.contains(event.target)&&entry.valid())clearProfileFieldError(key);}notice('#profile-form-error','');}
 function profile(){
  const onboarding=profileOnboarding.active,birthDate=onboarding?$('#profile-onboarding-birth-date').value:signupState.account?.birthDate||'',name=onboarding?$('#profile-onboarding-name').value.trim():signupState.account?.name||'',gender=radio('gender'),sido=$('#profile-sido'),sigungu=$('#profile-sigungu'),householdSize=Number($('#profile-household-size').value),housingType=radio('housing_type'),hasHouse=radio('has_house'),incomeInputType=radio('income_input_type'),maritalStatus=radio('marital_status')||'ETC',childrenChoice=$('#profile-children-count').value,householdTypeCodes=codes('household'),statusCodes=collectStatusCodes(),welfareStatus=radio('welfare_status')||'UNKNOWN';
  const needsStep1=workflow.profileStep<1,needsStep2=workflow.profileStep<2,needsStep3=workflow.profileStep<3;
- if((needsStep1&&(!isCalendarDate(birthDate)||birthDate<MIN_BIRTH_DATE||birthDate>today()||!gender||!sido.value||!sigungu.value||(onboarding&&!name)||name.length>50))||(needsStep2&&(!householdSize||!housingType||!hasHouse||!incomeInputType||householdTypeCodes===null))){notice('#profile-form-error','필수 프로필 항목을 확인해 주세요.');return null;}
  const usesIncomeAmount=['ANNUAL','MONTHLY'].includes(incomeInputType),incomeAmountValue=incomeDigits($('#profile-income-amount')?.value),medianIncomePctValue=$('#profile-median-income-pct')?.value||'';
- if(needsStep2&&usesIncomeAmount&&(incomeAmountValue===''||!Number.isSafeInteger(Number(incomeAmountValue))||Number(incomeAmountValue)<=0)){notice('#profile-form-error','소득 금액은 0원보다 큰 정수로 입력해 주세요.');return null;}
- if(needsStep2&&incomeInputType==='BRACKET'&&(medianIncomePctValue===''||!Number.isFinite(Number(medianIncomePctValue))||Number(medianIncomePctValue)<0||Number(medianIncomePctValue)>9999.9)){notice('#profile-form-error','중위소득 비율을 0~9999.9 사이로 입력해 주세요.');return null;}
  const childrenCount=childrenChoice===''?0:childrenChoice==='4+'?Number($('#profile-children-exact').value):Number(childrenChoice);
- if(needsStep3&&(!Number.isInteger(childrenCount)||childrenCount<0||childrenCount>32767||(childrenChoice==='4+'&&childrenCount<4))){notice('#profile-form-error','자녀 수를 확인해 주세요.');return null;}
  const youngestValue=$('#profile-youngest-year').value,youngestChildBirthYear=youngestValue===''?null:Number(youngestValue),currentYear=new Date().getFullYear(),memberBirthYear=Number(birthDate.slice(0,4));
- if(needsStep3&&childrenCount>0&&(youngestChildBirthYear===null||!Number.isInteger(youngestChildBirthYear)||youngestChildBirthYear<1900||youngestChildBirthYear>currentYear||youngestChildBirthYear<memberBirthYear)){notice('#profile-form-error','막내 자녀 출생연도를 확인해 주세요.');return null;}
+ const issues=[],add=(key,selector,message,valid,group=false)=>issues.push({key,selector,message,valid,group});
+ if(needsStep1){
+  if(onboarding&&(!name||name.length>50))add('name','#profile-onboarding-name',!name?'실제 이름을 입력해 주세요.':'실제 이름은 50자 이하로 입력해 주세요.',()=>{const value=$('#profile-onboarding-name').value.trim();return Boolean(value)&&value.length<=50;});
+  if(!isCalendarDate(birthDate)||birthDate<MIN_BIRTH_DATE||birthDate>today())add('birth-date',onboarding?'#profile-onboarding-birth-date':null,'올바른 생년월일을 입력해 주세요.',()=>{const value=$('#profile-onboarding-birth-date').value;return isCalendarDate(value)&&value>=MIN_BIRTH_DATE&&value<=today();});
+  if(!gender)add('gender','[name="gender"]','성별을 선택해 주세요.',()=>Boolean(radio('gender')),true);
+  if(!sido.value)add('sido','#profile-sido','거주 지역을 선택해 주세요.',()=>Boolean(sido.value));
+  if(!sigungu.value)add('sigungu','#profile-sigungu','시·군·구를 선택해 주세요.',()=>Boolean(sigungu.value));
+  if(!onboarding&&name.length>50)add('account-name',null,'실제 이름은 50자 이하로 입력해 주세요.',()=>false);
+ }
+ if(needsStep2){
+  if(!householdSize)add('household-size','#profile-household-size','가구원 수를 선택해 주세요.',()=>Boolean(Number($('#profile-household-size').value)));
+  if(householdTypeCodes===null)add('household','[data-exclusive-group="household"] input','가구 유형을 선택하거나 \'해당 없음\'을 체크해 주세요.',()=>codes('household')!==null,true);
+  if(!housingType)add('housing-type','[name="housing_type"]','주거 형태를 선택해 주세요.',()=>Boolean(radio('housing_type')),true);
+  if(!hasHouse)add('has-house','[name="has_house"]','주택 보유 여부를 선택해 주세요.',()=>Boolean(radio('has_house')),true);
+  if(!incomeInputType)add('income-type','[name="income_input_type"]','소득 입력 방식을 선택해 주세요.',()=>Boolean(radio('income_input_type')),true);
+  if(usesIncomeAmount&&(incomeAmountValue===''||!Number.isSafeInteger(Number(incomeAmountValue))||Number(incomeAmountValue)<=0))add('income-amount','#profile-income-amount','소득 금액은 0원보다 큰 정수로 입력해 주세요.',()=>{const value=incomeDigits($('#profile-income-amount').value);return value!==''&&Number.isSafeInteger(Number(value))&&Number(value)>0;});
+  if(incomeInputType==='BRACKET'&&(medianIncomePctValue===''||!Number.isFinite(Number(medianIncomePctValue))||Number(medianIncomePctValue)<0||Number(medianIncomePctValue)>9999.9))add('median-income','#profile-median-income-pct','중위소득 비율을 0~9999.9 사이로 입력해 주세요.',()=>{const value=$('#profile-median-income-pct').value;return value!==''&&Number.isFinite(Number(value))&&Number(value)>=0&&Number(value)<=9999.9;});
+ }
+ if(needsStep3){
+  if(!Number.isInteger(childrenCount)||childrenCount<0||childrenCount>32767||(childrenChoice==='4+'&&childrenCount<4))add('children-count',childrenChoice==='4+'?'#profile-children-exact':'#profile-children-count','자녀 수를 확인해 주세요.',()=>{const choice=$('#profile-children-count').value,count=choice===''?0:choice==='4+'?Number($('#profile-children-exact').value):Number(choice);return Number.isInteger(count)&&count>=0&&count<=32767&&(choice!=='4+'||count>=4);});
+  if(childrenCount>0&&(youngestChildBirthYear===null||!Number.isInteger(youngestChildBirthYear)||youngestChildBirthYear<1900||youngestChildBirthYear>currentYear||youngestChildBirthYear<memberBirthYear))add('youngest-year','#profile-youngest-year','막내 자녀 출생연도를 확인해 주세요.',()=>{const value=$('#profile-youngest-year').value,year=value===''?null:Number(value),memberYear=Number((profileOnboarding.active?$('#profile-onboarding-birth-date').value:signupState.account?.birthDate||'').slice(0,4));return year!==null&&Number.isInteger(year)&&year>=1900&&year<=new Date().getFullYear()&&year>=memberYear;});
+ }
+ if(issues.length){notice('#profile-form-error','입력 항목을 확인해 주세요.');showProfileFieldErrors(issues);return null;}
+ showProfileFieldErrors([]);
  notice('#profile-form-error','');
  return [
   {birthDate,gender,regionCode:sigungu.value,sidoName:sido.value,sigunguName:sigungu.options[sigungu.selectedIndex].text,name:name||null},
@@ -475,11 +519,11 @@ async function runSignupWorkflow(){
 
 function setupProfileForm(){
  const form=$('#signup-profile-form'),incomeFields=$('#income-amount-fields'),incomeBracketFields=$('#income-bracket-fields'),incomeAmount=$('#profile-income-amount'),incomeMedianPct=$('#profile-median-income-pct'),children=$('#profile-children-count'),exact=$('#exact-children-field'),youngest=$('#youngest-child-field');
- const updateIncome=()=>{const type=radio('income_input_type'),needsAmount=['ANNUAL','MONTHLY'].includes(type),needsBracket=type==='BRACKET';incomeFields.hidden=!needsAmount;incomeBracketFields.hidden=!needsBracket;incomeAmount.required=needsAmount;incomeAmount.disabled=!needsAmount;incomeMedianPct.required=needsBracket;incomeMedianPct.disabled=!needsBracket;if(!needsAmount)incomeAmount.value='';if(!needsBracket)incomeMedianPct.value='';};
- const updateChildren=()=>{const value=children.value,hasChildren=Boolean(value&&value!=='0');exact.hidden=value!=='4+';youngest.hidden=!hasChildren;if(value!=='4+')$('#profile-children-exact').value='';if(!hasChildren)$('#profile-youngest-year').value='';};
+ const updateIncome=()=>{const type=radio('income_input_type'),needsAmount=['ANNUAL','MONTHLY'].includes(type),needsBracket=type==='BRACKET';incomeFields.hidden=!needsAmount;incomeBracketFields.hidden=!needsBracket;incomeAmount.required=needsAmount;incomeAmount.disabled=!needsAmount;incomeMedianPct.required=needsBracket;incomeMedianPct.disabled=!needsBracket;if(!needsAmount){incomeAmount.value='';clearProfileFieldError('income-amount');}if(!needsBracket){incomeMedianPct.value='';clearProfileFieldError('median-income');}};
+ const updateChildren=()=>{const value=children.value,hasChildren=Boolean(value&&value!=='0');exact.hidden=value!=='4+';youngest.hidden=!hasChildren;if(value!=='4+'){$('#profile-children-exact').value='';clearProfileFieldError('children-count');}if(!hasChildren){$('#profile-youngest-year').value='';clearProfileFieldError('youngest-year');}};
  document.querySelectorAll('[name="income_input_type"]').forEach(input=>input.addEventListener('change',updateIncome));incomeAmount?.addEventListener('input',()=>formatIncomeAmount(incomeAmount));children.addEventListener('change',updateChildren);
  document.querySelectorAll('[data-exclusive-group="household"], [data-exclusive-group="education-status"], [data-exclusive-group="employment-status"], [data-exclusive-group="occupation-industry"]').forEach(group=>group.addEventListener('change',event=>{const input=event.target;if(!input.matches('input[type="checkbox"]'))return;const none=group.querySelector('[data-none]');if(input.dataset.none!==undefined&&input.checked)group.querySelectorAll('input:not([data-none])').forEach(item=>{item.checked=false;});else if(input.checked){if(none)none.checked=false;if(STATUS_GROUPS.includes(group.dataset.exclusiveGroup))group.querySelectorAll('input:not([data-none])').forEach(item=>{if(item!==input)item.checked=false;});}}));
- form.addEventListener('input',()=>notice('#profile-form-error',''));
+ form.addEventListener('input',updateProfileFieldError);form.addEventListener('change',updateProfileFieldError);
  form.addEventListener('submit',event=>{event.preventDefault();runSignupWorkflow();});
  $('#signup-login-recovery')?.addEventListener('click',()=>{workflow.allowRecoveryNavigation=true;clearSensitiveCodes();});
  window.addEventListener('beforeunload',event=>{if(!workflow.accountCreated||workflow.completed||workflow.allowRecoveryNavigation)return;event.preventDefault();event.returnValue='';});
