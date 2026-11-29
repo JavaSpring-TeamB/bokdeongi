@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'assist-review.js'), 'utf8');
 const html = fs.readFileSync(path.join(__dirname, '..', 'assist-review.html'), 'utf8');
 
-test('review rows keep keyboard selection while only uploadable documents show an action button', () => {
+test('review rows keep keyboard selection and show status badges only for OCR documents', () => {
   const at = source.lastIndexOf('})();');
   const listeners = {};
   const container = { innerHTML: '' };
@@ -34,6 +34,7 @@ test('review rows keep keyboard selection while only uploadable documents show a
     assert.match(markup, /<button class="review-document__select" type="button" data-document-key=/);
     assert.doesNotMatch(markup, />검토 결과 보기<\/button>/);
     assert.equal(markup.includes('data-row-action='), entry.key === '1');
+    assert.equal(markup.includes('review-document__status'), entry.key === '1');
   }
   Object.assign(state, { application: { id: 1 }, benefit: { title: '테스트 혜택' }, missing: { allReady: true, groups: [], forms: [], unknown: [] }, entries, selectedKey: '1' });
   bindInteractions();

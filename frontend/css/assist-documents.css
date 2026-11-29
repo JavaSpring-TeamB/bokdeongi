@@ -5,13 +5,14 @@
 
 .assist-documents-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(300px, .8fr); gap: var(--space-lg); margin-top: var(--space-lg); }
 .assist-document-list, .assist-documents-summary { padding: var(--space-lg); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-white); }
+.assist-document-list { align-self: start; }
 .assist-documents-summary { align-self: start; }
 .document-list-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); margin-bottom: var(--space-sm); }
 .document-list-heading h2, .assist-document-detail h2, .progress-card h2 { margin: 0; font-size: var(--font-size-card-title); font-weight: 700; }
 .document-counts { display: flex; gap: 6px; font-size: var(--font-size-caption); }
 .document-counts span { padding: 3px 7px; border-radius: 999px; background: var(--color-surface); }
 .document-counts span:first-child { background: var(--color-primary-light); color: var(--color-primary); }
-.document-option-list { max-height: 16rem; overflow-y: auto; }
+.document-option-list { max-height: clamp(24rem, 60vh, 36rem); overflow-y: auto; }
 .document-option-list:focus-visible { outline: 2px solid var(--color-primary-text); outline-offset: 2px; }
 .assist-document-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-md); width: 100%; margin: 0; padding: var(--space-sm) var(--space-md); border: 1px solid transparent; border-bottom-color: var(--color-border); border-radius: 0; background: transparent; color: var(--color-text); text-align: left; }
 .assist-document-option > span:first-child { min-width: 0; overflow-wrap: anywhere; }

@@ -83,12 +83,13 @@
         return { result: current.prepared ? '검토 필요' : '준비 필요', reason: current.prepared ? '파일을 올려 OCR 검토를 요청할 수 있습니다.' : '서류 준비를 먼저 완료해 주세요.', action: current.prepared ? 'JPG, PNG 또는 PDF 파일을 선택해 검토해 주세요.' : '서류 준비 화면으로 돌아가 준비 완료를 표시해 주세요.' };
     }
     function documentItemMarkup(entry) {
-        const [status, statusClass] = statusFor(entry);
+        const showStatus = entry.kind === 'document' && entry.item?.ocrSupported;
+        const [status, statusClass] = showStatus ? statusFor(entry) : [];
         const selected = entry.key === state.selectedKey ? ' is-selected' : '';
         const source = entry.kind === 'document' ? text(entry.group?.place, text(entry.item?.issuer, '발급처 확인 필요')) : entry.kind === 'form' ? '신청 양식' : '공고문 확인 필요';
         const uploadable = entry.kind === 'document' && entry.item?.ocrSupported && isPrepared(entry);
         const action = uploadable ? '<button class="bk-btn bk-btn--secondary bk-btn--sm review-document__action" type="button" data-row-action="' + escapeHtml(entry.key) + '"' + (state.uploadingKey ? ' disabled' : '') + '>파일 첨부·재검토</button>' : '';
-        return '<div class="review-document' + selected + (uploadable ? '' : ' review-document--no-action') + '" data-document-row="' + escapeHtml(entry.key) + '"><button class="review-document__select" type="button" data-document-key="' + escapeHtml(entry.key) + '" aria-label="' + escapeHtml(entry.name) + ' 검토 결과 보기" aria-pressed="' + String(Boolean(selected)) + '"><span><h3>' + escapeHtml(entry.name) + '</h3><p>' + escapeHtml(source) + '</p></span></button><span class="review-document__status"><span class="status-badge ' + statusClass + '">' + status + '</span></span>' + action + '</div>';
+        return '<div class="review-document' + selected + (uploadable ? '' : ' review-document--no-action') + (showStatus ? '' : ' review-document--no-status') + '" data-document-row="' + escapeHtml(entry.key) + '"><button class="review-document__select" type="button" data-document-key="' + escapeHtml(entry.key) + '" aria-label="' + escapeHtml(entry.name) + ' 검토 결과 보기" aria-pressed="' + String(Boolean(selected)) + '"><span><h3>' + escapeHtml(entry.name) + '</h3><p>' + escapeHtml(source) + '</p></span></button>' + (showStatus ? '<span class="review-document__status"><span class="status-badge ' + statusClass + '">' + status + '</span></span>' : '') + action + '</div>';
     }
     function detailMarkup(entry) {
         if (!entry) return '<section class="review-detail-section"><h2 class="review-detail-title">선택한 서류 상세</h2><p>서버에서 검토할 서류를 찾지 못했습니다.</p></section>';

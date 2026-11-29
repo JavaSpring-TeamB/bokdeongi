@@ -212,14 +212,17 @@ function renderSupportSummary(data) {
   target.innerHTML = `<div class="support-item"><p class="support-item__label">예상 수령액</p><p class="support-item__amount">${estimated}</p></div><div class="support-item"><p class="support-item__label">최대 수령액</p><p class="support-item__amount">${maximum}</p></div><p class="support-item__note">${escapeHtml(notes.join(' · '))}</p>`;
 }
 
-function benefitLink(item, description) {
+function benefitLink(item, description, dDay = null) {
   if (!item || !Number.isInteger(item.benefitId) || typeof item.title !== 'string') return '';
-  return `<a class="benefit-summary__link" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}">${escapeHtml(item.title)}${description ? `<span>${escapeHtml(description)}</span>` : ''}</a>`;
+  const detail = description ? dDay === null
+    ? `<span class="benefit-summary__reason">${escapeHtml(description)}</span>`
+    : `<span class="benefit-summary__deadline"><span class="benefit-summary__date">${escapeHtml(description)}</span><strong class="benefit-summary__d-day">D-${escapeHtml(dDay)}</strong></span>` : '';
+  return `<a class="benefit-summary__link" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}"><strong class="benefit-summary__title">${escapeHtml(item.title)}</strong>${detail}</a>`;
 }
 
 function eligibilityCountValue(summary, field) {
   const value = summary && summary[field];
-  return Number.isInteger(value) && value >= 0 ? `${value}건` : '—';
+  return Number.isInteger(value) && value >= 0 ? `${value.toLocaleString('ko-KR')}건` : '—';
 }
 
 function eligibilityStatisticsMarkup(summary) {
@@ -323,7 +326,7 @@ function renderBenefitSummary(data) {
     sections.push(`<section class="benefit-summary__section"><p class="benefit-description">조금만 더 확인하면 신청할 수 있어요.</p><div class="benefit-summary__list">${nearMiss.map((item) => benefitLink(item, item.reason)).join('')}</div></section>`);
   }
   if (closingSoon.length) {
-    sections.push(`<section class="benefit-summary__section"><p class="benefit-description">마감 임박 혜택</p><div class="benefit-summary__list">${closingSoon.map((item) => benefitLink(item, item.applyEnd ? `${item.applyEnd} · D-${item.dDay}` : '')).join('')}</div></section>`);
+    sections.push(`<section class="benefit-summary__section benefit-summary__section--closing"><p class="benefit-description">마감 임박 혜택</p><div class="benefit-summary__list">${closingSoon.map((item) => benefitLink(item, item.applyEnd, item.applyEnd ? item.dDay : null)).join('')}</div></section>`);
   }
   target.innerHTML = sections.length
     ? `${statistics}${sections.join('')}`
@@ -368,18 +371,14 @@ function chooseWeeklyBenefits(items, excludeIds = [], random = Math.random, limi
 }
 
 function activityBenefitLinks(items) {
-  return items.map((item) => `<a class="benefit-summary__link weekly-new-benefit" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}&fromHomeActivity=1" title="${escapeHtml(item.title)}"><span class="weekly-new-benefit__title">${escapeHtml(item.title)}</span>${item.newBadge ? '<span>새로 해당</span>' : ''}</a>`).join('');
+  return items.map((item) => `<a class="benefit-summary__link weekly-new-benefit" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}&fromHomeActivity=1" title="${escapeHtml(item.title)}"><span class="weekly-new-benefit__title">${escapeHtml(item.title)}</span></a>`).join('');
 }
 
 function newEligibleActivityMarkup(items) {
   const current = items.filter((item) => weeklyViewState.visibleIds.includes(String(item.benefitId)));
   const links = activityBenefitLinks(current);
-  const countNote = `<p class="weekly-list-count">미확인 혜택 ${items.length}건 · 현재 ${current.length}건 표시</p>`;
   const empty = '<p class="weekly-list-empty">아직 확인하지 않은 해당 혜택이 없어요.</p>';
-  const more = items.length > 4
-    ? '<button type="button" class="weekly-more-button" data-weekly-more>다른 혜택 보기</button>'
-    : '';
-  return `<section class="weekly-new-benefits"><div class="weekly-list-heading"><p class="benefit-description">미확인 새로 해당 혜택</p><a class="weekly-more-link" href="benefit-recommend.html">맞춤 혜택 더 보기</a></div>${countNote}${links ? `<div class="weekly-new-benefits__list">${links}</div>` : empty}${more}</section>`;
+  return `<section class="weekly-new-benefits"><div class="weekly-list-heading"><p class="benefit-description">아직 확인하지 않은 해당 혜택</p><a class="weekly-more-link" href="benefit-recommend.html">맞춤 혜택 더 보기</a></div>${links ? `<div class="weekly-new-benefits__list">${links}</div>` : empty}</section>`;
 }
 
 function closingSoonActivityMarkup(summary) {
@@ -400,15 +399,6 @@ function closingSoonActivityMarkup(summary) {
   return `<section class="weekly-new-benefits">${heading}${countNote}<div class="weekly-new-benefits__list">${links}</div></section>`;
 }
 
-function showOtherWeeklyBenefits() {
-  const data = homeActivityState.data;
-  if (!data || data.newEligibleBenefits.length <= 4) return;
-  const next = chooseWeeklyBenefits(data.newEligibleBenefits, weeklyViewState.visibleIds);
-  weeklyViewState.visibleIds = next.map((item) => String(item.benefitId));
-  weeklyViewState.activeDetail = 'new';
-  renderWeeklySummary(data, homeActivityState.status);
-}
-
 function renderWeeklySummary(data, status = homeActivityState.status) {
   const target = document.querySelector('#weekly-summary');
   const period = document.querySelector('#weekly-period');
@@ -425,7 +415,7 @@ function renderWeeklySummary(data, status = homeActivityState.status) {
   }
   if (authState.status === 'unauthenticated') {
     if (period) period.textContent = '';
-    target.innerHTML = getLoginRequiredMarkup('로그인하면 이번 주 혜택 소식과 새로 해당된 혜택을 확인할 수 있어요.', '로그인하기');
+    target.innerHTML = getLoginRequiredMarkup('로그인하면 이번 주 혜택 소식과 아직 확인하지 않은 해당 혜택을 확인할 수 있어요.', '로그인하기');
     return;
   }
   if (status === 'idle' || status === 'loading') {
@@ -742,6 +732,11 @@ async function handleProfileOnboardingRedirect() {
 }
 
 function renderHome() {
+  const guest = document.querySelector('.home-guest');
+  const dashboard = document.querySelector('.home-dashboard');
+  const showGuest = authState.status === 'unauthenticated';
+  if (guest) guest.hidden = !showGuest;
+  if (dashboard) dashboard.hidden = showGuest;
   const data = homeSummaryState.data;
   renderSupportSummary(data);
   renderBenefitSummary(data);
@@ -888,8 +883,6 @@ function bindEvents() {
     if (calendarNavigation) { changeCalendarMonth(calendarNavigation.dataset.calendarNav === 'next' ? 1 : -1); return; }
     const weeklyDetail = event.target.closest('[data-weekly-detail]');
     if (weeklyDetail) { weeklyViewState.activeDetail = weeklyDetail.dataset.weeklyDetail; renderWeeklySummary(homeActivityState.data, homeActivityState.status); return; }
-    const weeklyMore = event.target.closest('[data-weekly-more]');
-    if (weeklyMore) { showOtherWeeklyBenefits(); return; }
     const category = event.target.closest('[data-benefit-category]');
     if (category) { document.querySelectorAll('.benefit-tab').forEach((tab) => tab.classList.toggle('is-current', tab === category)); return; }
     const retry = event.target.closest('[data-retry-section]');

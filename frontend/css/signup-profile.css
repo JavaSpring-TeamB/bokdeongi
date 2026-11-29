@@ -56,6 +56,7 @@
 .signup-profile__actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-sm); }
 .signup-profile__actions .bk-btn { width: 100%; }
 .signup-profile__actions .signup-account__submit { margin-top: 0; }
+@media (max-width: 600px) { #signup-complete-submit { padding-block: 10px; line-height: 1.3; text-align: center; white-space: normal; } }
 #signup-login-recovery { grid-column: 1 / -1; }
 @media (max-width: 1024px) { .signup-profile__section[data-profile-request-step="1"] .signup-profile__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .signup-profile__section[data-profile-request-step="1"] .signup-profile__grid > :is(#profile-onboarding-name-field, #profile-onboarding-birth-date-field, .signup-form-control:not([id])) { grid-column: auto; } .signup-profile__section[data-profile-request-step="1"] .signup-profile__grid > .signup-profile__choice { grid-column: 1 / -1; } }
 @media (max-width: 700px) { .signup-profile__code-group > div { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

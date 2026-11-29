@@ -16,7 +16,7 @@
 #signup-flow-card > .signup-account__card { width: 100%; }
 
 .signup-account__card .signup-steps { --signup-step-icon-size: 66px; --signup-step-icon-radius: 33px; --signup-step-complete: 0%; position: relative; gap: 0; margin: 0 0 var(--space-xl); padding: 0; list-style: none; }
-.signup-account__card .signup-steps::before { position: absolute; top: calc(var(--signup-step-icon-radius) - 1px); right: 12.5%; left: 12.5%; height: 2px; background: linear-gradient(to right, var(--color-primary) 0 var(--signup-step-complete), var(--color-border) var(--signup-step-complete) 100%); content: ""; }
+.signup-account__card .signup-steps::before { position: absolute; top: calc(var(--signup-step-icon-radius) - 1px); right: 12.5%; left: 12.5%; height: 2px; background: linear-gradient(to right, var(--color-primary-text) 0 var(--signup-step-complete), var(--color-text-secondary) var(--signup-step-complete) 100%); content: ""; }
 #signup-flow-card > [data-signup-step="consent"] .signup-steps { --signup-step-complete: 33.333%; }
 #signup-flow-card > [data-signup-step="profile"] .signup-steps { --signup-step-complete: 66.667%; }
 #signup-flow-card > [data-signup-step="complete"] .signup-steps { --signup-step-complete: 100%; }
