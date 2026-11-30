@@ -375,4 +375,183 @@ class HomeAmountRuleResolverTest {
                 true
         )).isNull();
     }
+
+    @Test
+    void 검증된_연간_최대_지급액을_반환한다() {
+        assertThat(resolver.calculateMaximumAmount(
+                2400000L,
+                true
+        )).isEqualTo(2400000L);
+    }
+
+    @Test
+    void 검증되지_않은_최대_지급액은_null이다() {
+        assertThat(resolver.calculateMaximumAmount(
+                2400000L,
+                false
+        )).isNull();
+    }
+
+    @Test
+    void 최대_지급액이_없으면_null이다() {
+        assertThat(resolver.calculateMaximumAmount(
+                null,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 최대_지급액이_음수이면_null이다() {
+        assertThat(resolver.calculateMaximumAmount(
+                -100000L,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 사용자에게_적용되는_차등_지급액을_계산한다() {
+        assertThat(resolver.calculateVariableAmount(
+                150000L,
+                12,
+                2400000L,
+                true,
+                true
+        )).isEqualTo(1800000L);
+    }
+
+    @Test
+    void 차등_지급액이_최대_지급액과_같으면_산정한다() {
+        assertThat(resolver.calculateVariableAmount(
+                200000L,
+                12,
+                2400000L,
+                true,
+                true
+        )).isEqualTo(2400000L);
+    }
+
+    @Test
+    void 차등_지급액이_최대_지급액을_초과하면_null이다() {
+        assertThat(resolver.calculateVariableAmount(
+                300000L,
+                12,
+                2400000L,
+                true,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 사용자별_지급_구간을_확인하지_못하면_null이다() {
+        assertThat(resolver.calculateVariableAmount(
+                null,
+                12,
+                2400000L,
+                true,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 차등_지급_조건을_충족하지_않으면_null이다() {
+        assertThat(resolver.calculateVariableAmount(
+                150000L,
+                12,
+                2400000L,
+                true,
+                false
+        )).isNull();
+    }
+
+    @Test
+    void 검증되지_않은_차등_지급액은_null이다() {
+        assertThat(resolver.calculateVariableAmount(
+                150000L,
+                12,
+                2400000L,
+                false,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 차등_지급액_계산이_범위를_초과하면_null이다() {
+        assertThat(resolver.calculateVariableAmount(
+                Long.MAX_VALUE,
+                12,
+                Long.MAX_VALUE,
+                true,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 인정_금액이_지급_한도보다_작으면_인정_금액을_반환한다() {
+        assertThat(resolver.calculateCappedAmount(
+                200000L,
+                300000L,
+                true,
+                true
+        )).isEqualTo(200000L);
+    }
+
+    @Test
+    void 인정_금액이_지급_한도를_초과하면_한도를_반환한다() {
+        assertThat(resolver.calculateCappedAmount(
+                400000L,
+                300000L,
+                true,
+                true
+        )).isEqualTo(300000L);
+    }
+
+    @Test
+    void 인정_금액이_없으면_한도_지급액은_null이다() {
+        assertThat(resolver.calculateCappedAmount(
+                null,
+                300000L,
+                true,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 지급_한도가_없으면_산정하지_않는다() {
+        assertThat(resolver.calculateCappedAmount(
+                200000L,
+                null,
+                true,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 인정_금액이_음수이면_산정하지_않는다() {
+        assertThat(resolver.calculateCappedAmount(
+                -100000L,
+                300000L,
+                true,
+                true
+        )).isNull();
+    }
+
+    @Test
+    void 한도_지급_조건을_충족하지_않으면_null이다() {
+        assertThat(resolver.calculateCappedAmount(
+                200000L,
+                300000L,
+                true,
+                false
+        )).isNull();
+    }
+
+    @Test
+    void 검증되지_않은_한도_지급액은_null이다() {
+        assertThat(resolver.calculateCappedAmount(
+                200000L,
+                300000L,
+                false,
+                true
+        )).isNull();
+    }
 }

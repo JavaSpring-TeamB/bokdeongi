@@ -67,14 +67,13 @@ public class HomeAmountRuleResolver {
                 return null;
             }
 
-            // 정액 지급 방식만 산정
+            // 기존 정액 지급 JSON 규칙 유지
             if (!"FIXED".equals(
                     root.path("paymentType").asText()
             )) {
                 return null;
             }
 
-            // 지급 규칙 검증 여부
             JsonNode verifiedNode =
                     root.path("verified");
 
@@ -112,7 +111,6 @@ public class HomeAmountRuleResolver {
                 return null;
             }
 
-            // 검증된 정액 지급 규칙의 연간 환산 금액
             Long calculatedAmount = calculateFixedAmount(
                     paymentAmountNode.asLong(),
                     annualPaymentCountNode.asInt(),
@@ -198,7 +196,7 @@ public class HomeAmountRuleResolver {
 
     /**
      * 정액 지급액과 연간 지급 횟수를 기반으로
-     * 연간 금액을 계산한다.
+     * 연간 지급 금액을 계산한다.
      */
     public Long calculateFixedAmount(
             Long paymentAmount,
@@ -230,5 +228,105 @@ public class HomeAmountRuleResolver {
         } catch (ArithmeticException e) {
             return null;
         }
+    }
+
+    /**
+     * 검증된 연간 지급 상한을 반환한다.
+     *
+     * 전체 수령 가능 금액이나
+     * 실제 사용자 지급액을 보장하지 않는다.
+     */
+    public Long calculateMaximumAmount(
+            Long annualMaximumAmount,
+            boolean verified
+    ) {
+
+        if (!verified
+                || annualMaximumAmount == null
+                || annualMaximumAmount < 0) {
+            return null;
+        }
+
+        return annualMaximumAmount;
+    }
+
+    /**
+     * 사용자에게 적용되는 차등 지급액을 계산한다.
+     *
+     * applicablePaymentAmount는 사용자별 지급 구간이
+     * 확인된 이후 전달받은 금액이다.
+     */
+    public Long calculateVariableAmount(
+            Long applicablePaymentAmount,
+            Integer annualPaymentCount,
+            Long annualMaximumAmount,
+            boolean verified,
+            boolean conditionsSatisfied
+    ) {
+
+        Long maximumAmount = calculateMaximumAmount(
+                annualMaximumAmount,
+                verified
+        );
+
+        if (maximumAmount == null) {
+            return null;
+        }
+
+        Long calculatedAmount = calculateFixedAmount(
+                applicablePaymentAmount,
+                annualPaymentCount,
+                verified,
+                conditionsSatisfied
+        );
+
+        if (calculatedAmount == null) {
+            return null;
+        }
+
+        // 계산 결과가 검증된 연간 상한을 초과하면 산정 보류
+        if (calculatedAmount > maximumAmount) {
+            return null;
+        }
+
+        return calculatedAmount;
+    }
+
+    /**
+     * 실제 인정된 연간 지급액과 연간 지급 한도를
+     * 비교하여 수령 가능 금액을 계산한다.
+     *
+     * 연간 지급액과 지급 한도가 모두 확인된 경우에만
+     * 산정한다.
+     */
+    public Long calculateCappedAmount(
+            Long eligibleAnnualAmount,
+            Long annualMaximumAmount,
+            boolean verified,
+            boolean conditionsSatisfied
+    ) {
+
+        if (!verified || !conditionsSatisfied) {
+            return null;
+        }
+
+        if (eligibleAnnualAmount == null
+                || eligibleAnnualAmount < 0) {
+            return null;
+        }
+
+        Long maximumAmount = calculateMaximumAmount(
+                annualMaximumAmount,
+                verified
+        );
+
+        if (maximumAmount == null) {
+            return null;
+        }
+
+        return Math.min(
+                eligibleAnnualAmount,
+                maximumAmount
+        );
     }
 }

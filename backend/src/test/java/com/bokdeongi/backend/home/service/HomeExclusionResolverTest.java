@@ -334,4 +334,348 @@ class HomeExclusionResolverTest {
                 benefitId
         );
     }
+
+    private EligibleBenefitRow benefitWithExclusions(
+            String exclusions
+    ) {
+        return new EligibleBenefitRow(
+                1L,
+                "테스트 지원금",
+                1000000L,
+                1000000L,
+                "YEAR",
+                null,
+                exclusions,
+                new BigDecimal("0.80"),
+                "연간 지원금 지급",
+                "현금",
+                null,
+                "DONE",
+                false,
+                null
+        );
+    }
+
+    private ExclusionMemberRow memberWithQuote(
+            Long groupId,
+            Long benefitId,
+            String sourceQuote
+    ) {
+        return new ExclusionMemberRow(
+                groupId,
+                "테스트 중복 그룹",
+                sourceQuote,
+                1,
+                benefitId
+        );
+    }
+
+    @Test
+    void 중복_제한이_빈_배열이면_검증을_통과한다() {
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions("[]"),
+                List.of()
+        )).isTrue();
+    }
+
+    @Test
+    void 중복_제한_정보가_null이면_검증에_실패한다() {
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions(null),
+                List.of()
+        )).isFalse();
+    }
+
+    @Test
+    void 중복_제한_정보가_빈_문자열이면_검증에_실패한다() {
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions(""),
+                List.of()
+        )).isFalse();
+    }
+
+    @Test
+    void 잘못된_JSON이면_검증에_실패한다() {
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions("{invalid json"),
+                List.of()
+        )).isFalse();
+    }
+
+    @Test
+    void 중복_제한_원문이_없으면_검증에_실패한다() {
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions("[{}]"),
+                List.of()
+        )).isFalse();
+    }
+
+    @Test
+    void 등록되지_않은_중복_제한은_검증에_실패한다() {
+
+        String exclusions = """
+            [
+                {
+                    "sourceQuote": "중복 지원 불가"
+                }
+            ]
+            """;
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions(exclusions),
+                List.of()
+        )).isFalse();
+    }
+
+    @Test
+    void 등록된_중복_제한과_원문이_일치하면_검증을_통과한다() {
+
+        String exclusions = """
+            [
+                {
+                    "sourceQuote": "중복 지원 불가"
+                }
+            ]
+            """;
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions(exclusions),
+                List.of(
+                        memberWithQuote(
+                                1L,
+                                1L,
+                                "중복 지원 불가"
+                        )
+                )
+        )).isTrue();
+    }
+
+    @Test
+    void 등록된_중복_제한과_원문이_다르면_검증에_실패한다() {
+
+        String exclusions = """
+            [
+                {
+                    "sourceQuote": "중복 지원 불가"
+                }
+            ]
+            """;
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions(exclusions),
+                List.of(
+                        memberWithQuote(
+                                1L,
+                                1L,
+                                "다른 사업 중복 제한"
+                        )
+                )
+        )).isFalse();
+    }
+
+    @Test
+    void 여러_중복_제한_중_일부만_등록되면_검증에_실패한다() {
+
+        String exclusions = """
+            [
+                {
+                    "sourceQuote": "중복 지원 불가"
+                },
+                {
+                    "sourceQuote": "유사 사업 중복 수혜 불가"
+                }
+            ]
+            """;
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions(exclusions),
+                List.of(
+                        memberWithQuote(
+                                1L,
+                                1L,
+                                "중복 지원 불가"
+                        )
+                )
+        )).isFalse();
+    }
+
+    @Test
+    void 다른_혜택에_등록된_중복_제한은_인정하지_않는다() {
+
+        String exclusions = """
+            [
+                {
+                    "sourceQuote": "중복 지원 불가"
+                }
+            ]
+            """;
+
+        assertThat(resolver.hasVerifiedExclusionRules(
+                benefitWithExclusions(exclusions),
+                List.of(
+                        memberWithQuote(
+                                1L,
+                                2L,
+                                "중복 지원 불가"
+                        )
+                )
+        )).isFalse();
+    }
+
+    private EligibleBenefitRow benefitForAmountSelection(
+            Long benefitId,
+            Long annualAmount
+    ) {
+        return new EligibleBenefitRow(
+                benefitId,
+                "테스트 지원금 " + benefitId,
+                annualAmount,
+                annualAmount,
+                "YEAR",
+                null,
+                "[]",
+                new BigDecimal("0.80"),
+                "연간 지원금 지급",
+                "현금",
+                null,
+                "DONE",
+                false,
+                null
+        );
+    }
+
+    @Test
+    void 최대_수령액을_기준으로_중복_혜택을_선택한다() {
+
+        var result = resolver.resolve(
+                List.of(
+                        benefitForAmountSelection(1L, 3000000L),
+                        benefitForAmountSelection(2L, 2000000L)
+                ),
+                List.of(
+                        memberWithQuote(1L, 1L, "택1"),
+                        memberWithQuote(1L, 2L, "택1")
+                ),
+                EligibleBenefitRow::annualAmount
+        );
+
+        assertThat(result.selectedBenefits())
+                .extracting(EligibleBenefitRow::benefitId)
+                .containsExactly(1L);
+
+        assertThat(result.duplicateExclusionApplied()).isTrue();
+        assertThat(result.unresolved()).isFalse();
+    }
+
+    @Test
+    void 예상_수령액을_기준으로_중복_혜택을_선택한다() {
+
+        var result = resolver.resolve(
+                List.of(
+                        benefitForAmountSelection(1L, 3000000L),
+                        benefitForAmountSelection(2L, 2000000L)
+                ),
+                List.of(
+                        memberWithQuote(1L, 1L, "택1"),
+                        memberWithQuote(1L, 2L, "택1")
+                ),
+                benefit -> benefit.benefitId().equals(1L)
+                        ? 1000000L
+                        : 1500000L
+        );
+
+        assertThat(result.selectedBenefits())
+                .extracting(EligibleBenefitRow::benefitId)
+                .containsExactly(2L);
+
+        assertThat(result.duplicateExclusionApplied()).isTrue();
+        assertThat(result.unresolved()).isFalse();
+    }
+
+    @Test
+    void 적용_금액이_null이면_중복_제한_산정을_보류한다() {
+
+        var result = resolver.resolve(
+                List.of(
+                        benefitForAmountSelection(1L, 3000000L),
+                        benefitForAmountSelection(2L, 2000000L)
+                ),
+                List.of(
+                        memberWithQuote(1L, 1L, "택1"),
+                        memberWithQuote(1L, 2L, "택1")
+                ),
+                benefit -> benefit.benefitId().equals(1L)
+                        ? null
+                        : 1500000L
+        );
+
+        assertThat(result.unresolved()).isTrue();
+        assertThat(result.duplicateExclusionApplied()).isFalse();
+    }
+
+    @Test
+    void 적용_금액이_음수이면_중복_제한_산정을_보류한다() {
+
+        var result = resolver.resolve(
+                List.of(
+                        benefitForAmountSelection(1L, 3000000L),
+                        benefitForAmountSelection(2L, 2000000L)
+                ),
+                List.of(
+                        memberWithQuote(1L, 1L, "택1"),
+                        memberWithQuote(1L, 2L, "택1")
+                ),
+                benefit -> -100000L
+        );
+
+        assertThat(result.unresolved()).isTrue();
+        assertThat(result.duplicateExclusionApplied()).isFalse();
+    }
+
+    @Test
+    void 적용_금액이_동일하면_혜택_ID가_작은_혜택을_선택한다() {
+
+        var result = resolver.resolve(
+                List.of(
+                        benefitForAmountSelection(2L, 3000000L),
+                        benefitForAmountSelection(1L, 2000000L)
+                ),
+                List.of(
+                        memberWithQuote(1L, 1L, "택1"),
+                        memberWithQuote(1L, 2L, "택1")
+                ),
+                benefit -> 1000000L
+        );
+
+        assertThat(result.selectedBenefits())
+                .extracting(EligibleBenefitRow::benefitId)
+                .containsExactly(1L);
+
+        assertThat(result.unresolved()).isFalse();
+    }
+
+    @Test
+    void 중복_제한이_없으면_모든_혜택을_유지한다() {
+
+        var result = resolver.resolve(
+                List.of(
+                        benefitForAmountSelection(1L, 3000000L),
+                        benefitForAmountSelection(2L, 2000000L)
+                ),
+                List.of(),
+                benefit -> 1000000L
+        );
+
+        assertThat(result.selectedBenefits())
+                .extracting(EligibleBenefitRow::benefitId)
+                .containsExactly(1L, 2L);
+
+        assertThat(result.duplicateExclusionApplied()).isFalse();
+        assertThat(result.unresolved()).isFalse();
+    }
 }

@@ -651,4 +651,171 @@ class HomeAmountServiceTest {
         assertThat(result.maxAmount()).isEqualTo(1200000L);
         assertThat(result.estimatedAmount()).isNull();
     }
+
+    @Test
+    void 중복_제한_정보가_null이면_최대_금액을_산정하지_않는다() {
+
+        var result = service.calculate(List.of(
+                benefit(
+                        1L,
+                        1000000L,
+                        "0.80",
+                        "현금",
+                        null
+                )
+        ));
+
+        assertThat(result.maxAmount()).isNull();
+        assertThat(result.estimatedAmount()).isNull();
+        assertThat(result.annualizedAmount())
+                .isEqualTo(1000000L);
+    }
+
+    @Test
+    void 중복_제한_JSON이_잘못되면_참고_금액에서_제외한다() {
+
+        var result = service.calculateReferenceAmount(List.of(
+                benefit(1L, 1000000L, "0.80", "현금", "[]"),
+                benefit(2L, 800000L, "0.80", "현금", "{invalid")
+        ));
+
+        assertThat(result.amount()).isEqualTo(1000000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 등록된_중복_제한과_원문이_일치하면_산정한다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L)
+        )).thenReturn(List.of(
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "중복 지원 불가",
+                        1,
+                        1L
+                )
+        ));
+
+        var result = service.calculate(List.of(
+                benefit(
+                        1L,
+                        1000000L,
+                        "0.80",
+                        "현금",
+                        "[{\"sourceQuote\":\"중복 지원 불가\"}]"
+                )
+        ));
+
+        assertThat(result.maxAmount()).isEqualTo(1000000L);
+        assertThat(result.estimatedAmount()).isNull();
+    }
+
+    @Test
+    void 중복_그룹에_등록되어도_원문이_다르면_산정하지_않는다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L)
+        )).thenReturn(List.of(
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "다른 중복 제한",
+                        1,
+                        1L
+                )
+        ));
+
+        var result = service.calculate(List.of(
+                benefit(
+                        1L,
+                        1000000L,
+                        "0.80",
+                        "현금",
+                        "[{\"sourceQuote\":\"중복 지원 불가\"}]"
+                )
+        ));
+
+        assertThat(result.maxAmount()).isNull();
+        assertThat(result.estimatedAmount()).isNull();
+    }
+
+    @Test
+    void 여러_중복_제한_중_일부만_등록되면_참고_금액에서_제외한다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L, 2L)
+        )).thenReturn(List.of(
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "중복 지원 불가",
+                        1,
+                        2L
+                )
+        ));
+
+        String exclusions = """
+            [
+                {"sourceQuote": "중복 지원 불가"},
+                {"sourceQuote": "유사 사업 중복 수혜 불가"}
+            ]
+            """;
+
+        var result = service.calculateReferenceAmount(List.of(
+                benefit(1L, 1000000L, "0.80", "현금", "[]"),
+                benefit(2L, 800000L, "0.80", "현금", exclusions)
+        ));
+
+        assertThat(result.amount()).isEqualTo(1000000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 중복_제한_검증에_실패한_혜택과_연결된_그룹도_제외한다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L, 2L, 3L)
+        )).thenReturn(List.of(
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "중복 지원 불가",
+                        1,
+                        1L
+                ),
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "중복 지원 불가",
+                        1,
+                        2L
+                )
+        ));
+
+        var result = service.calculateReferenceAmount(List.of(
+                benefit(
+                        1L,
+                        1000000L,
+                        "0.80",
+                        "현금",
+                        "[{\"sourceQuote\":\"미등록 중복 제한\"}]"
+                ),
+                benefit(
+                        2L,
+                        800000L,
+                        "0.80",
+                        "현금",
+                        "[{\"sourceQuote\":\"중복 지원 불가\"}]"
+                ),
+                benefit(3L, 500000L, "0.80", "현금", "[]")
+        ));
+
+        assertThat(result.amount()).isEqualTo(500000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isEqualTo(2);
+    }
 }
