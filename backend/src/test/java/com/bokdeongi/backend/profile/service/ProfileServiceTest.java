@@ -15,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 import com.bokdeongi.backend.profile.dto.request.ProfileStep1Request;
 import com.bokdeongi.backend.profile.entity.Region;
+import com.bokdeongi.backend.profile.dto.request.ProfileStep2Request;
 
 import java.time.LocalDate;
 import java.math.BigDecimal;
@@ -873,6 +874,797 @@ class ProfileServiceTest {
 
         verify(eventPublisher).publishEvent(
                 any(ProfileChangedEvent.class)
+        );
+    }
+
+    /**
+     * 기존 소득 정보가 저장된 프로필 생성
+     */
+    private User createIncomeProfile(
+            String incomeType,
+            BigDecimal incomeAmount,
+            BigDecimal medianIncomePct
+    ) {
+        User user = new User(
+                "income-test@example.com",
+                "passwordHash",
+                "테스트",
+                "01012345678",
+                null
+        );
+
+        user.updateProfileStep1(
+                LocalDate.of(2000, 1, 1),
+                "M",
+                "11140",
+                "서울특별시",
+                "중구"
+        );
+
+        Short baseYear = "UNKNOWN".equals(incomeType)
+                ? null
+                : (short) Year.now(
+                ZoneId.of("Asia/Seoul")
+        ).getValue();
+
+        user.updateProfileStep2(
+                (short) 2,
+                incomeType,
+                incomeAmount,
+                baseYear,
+                medianIncomePct,
+                "JEONSE",
+                true,
+                "[]"
+        );
+
+        return user;
+    }
+
+    /**
+     * 테스트 사용자 조회 및 JSON 변환 설정
+     */
+    private void mockIncomeProfile(Long userId, User user) {
+
+        when(userRepository.findByIdForUpdate(userId))
+                .thenReturn(Optional.of(user));
+
+        when(objectMapper.writeValueAsString(List.of()))
+                .thenReturn("[]");
+    }
+
+    @Test
+    void shouldPreserveExistingMonthlyIncome() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        when(incomeCalculationService.calculateMedianIncomePct(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("3000000")
+        )).thenReturn(new BigDecimal("70.0"));
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "MONTHLY",
+                null,
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                false
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertEquals(
+                new BigDecimal("3000000"),
+                user.getIncomeAmount()
+        );
+
+        assertEquals(
+                new BigDecimal("70.0"),
+                user.getMedianIncomePct()
+        );
+
+        verify(eventPublisher).publishEvent(
+                new ProfileChangedEvent(userId)
+        );
+    }
+
+    @Test
+    void shouldPreserveExistingAnnualIncome() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "ANNUAL",
+                new BigDecimal("36000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        when(incomeCalculationService.calculateMedianIncomePct(
+                (short) 2,
+                "ANNUAL",
+                new BigDecimal("36000000")
+        )).thenReturn(new BigDecimal("70.0"));
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "ANNUAL",
+                null,
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                false
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertEquals(
+                new BigDecimal("36000000"),
+                user.getIncomeAmount()
+        );
+
+        assertEquals("ANNUAL", user.getIncomeInputType());
+
+        assertEquals(
+                new BigDecimal("70.0"),
+                user.getMedianIncomePct()
+        );
+    }
+
+    @Test
+    void shouldUpdateIncomeAmountAndRecalculatePercentage() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        when(incomeCalculationService.calculateMedianIncomePct(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("4000000")
+        )).thenReturn(new BigDecimal("90.0"));
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("4000000"),
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                true
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertEquals(
+                new BigDecimal("4000000"),
+                user.getIncomeAmount()
+        );
+
+        assertEquals(
+                new BigDecimal("90.0"),
+                user.getMedianIncomePct()
+        );
+
+        verify(incomeCalculationService)
+                .calculateMedianIncomePct(
+                        (short) 2,
+                        "MONTHLY",
+                        new BigDecimal("4000000")
+                );
+    }
+
+    @Test
+    void shouldRecalculateIncomeWhenHouseholdSizeChanges() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        when(incomeCalculationService.calculateMedianIncomePct(
+                (short) 3,
+                "MONTHLY",
+                new BigDecimal("3000000")
+        )).thenReturn(new BigDecimal("55.0"));
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 3,
+                "MONTHLY",
+                null,
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                false
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertEquals((short) 3, user.getHouseholdSize());
+
+        assertEquals(
+                new BigDecimal("3000000"),
+                user.getIncomeAmount()
+        );
+
+        assertEquals(
+                new BigDecimal("55.0"),
+                user.getMedianIncomePct()
+        );
+
+        verify(incomeCalculationService)
+                .calculateMedianIncomePct(
+                        (short) 3,
+                        "MONTHLY",
+                        new BigDecimal("3000000")
+                );
+    }
+
+    @Test
+    void shouldPreserveIncomeWhenOnlyHousingChanges() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        when(incomeCalculationService.calculateMedianIncomePct(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("3000000")
+        )).thenReturn(new BigDecimal("70.0"));
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "MONTHLY",
+                null,
+                null,
+                "MONTHLY",
+                true,
+                List.of(),
+                false
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertEquals("MONTHLY", user.getHousingType());
+
+        assertEquals(
+                new BigDecimal("3000000"),
+                user.getIncomeAmount()
+        );
+
+        assertEquals(
+                new BigDecimal("70.0"),
+                user.getMedianIncomePct()
+        );
+    }
+
+    @Test
+    void shouldRejectIncomePreservationWithoutExistingIncome() {
+
+        Long userId = 1L;
+
+        User user = new User(
+                "income-test@example.com",
+                "passwordHash",
+                "테스트",
+                "01012345678",
+                null
+        );
+
+        user.updateProfileStep1(
+                LocalDate.of(2000, 1, 1),
+                "M",
+                "11140",
+                "서울특별시",
+                "중구"
+        );
+
+        when(userRepository.findByIdForUpdate(userId))
+                .thenReturn(Optional.of(user));
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "MONTHLY",
+                null,
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                false
+        );
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> profileService.saveProfileStep2(
+                        userId,
+                        request
+                )
+        );
+
+        assertEquals(
+                HttpStatus.BAD_REQUEST,
+                exception.getStatusCode()
+        );
+
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void shouldRejectIncomeTypeChangeWhenPreservingIncome() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "ANNUAL",
+                null,
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                false
+        );
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> profileService.saveProfileStep2(
+                        userId,
+                        request
+                )
+        );
+
+        assertEquals(
+                HttpStatus.BAD_REQUEST,
+                exception.getStatusCode()
+        );
+
+        assertEquals("MONTHLY", user.getIncomeInputType());
+
+        assertEquals(
+                new BigDecimal("3000000"),
+                user.getIncomeAmount()
+        );
+
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void shouldRejectNewAmountWhenPreservingIncome() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("5000000"),
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                false
+        );
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> profileService.saveProfileStep2(
+                        userId,
+                        request
+                )
+        );
+
+        assertEquals(
+                HttpStatus.BAD_REQUEST,
+                exception.getStatusCode()
+        );
+
+        assertEquals(
+                new BigDecimal("3000000"),
+                user.getIncomeAmount()
+        );
+
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void shouldPreserveExistingBracketIncome() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "BRACKET",
+                null,
+                new BigDecimal("50.0")
+        );
+
+        Short originalBaseYear = user.getIncomeBaseYear();
+
+        mockIncomeProfile(userId, user);
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "BRACKET",
+                null,
+                null,
+                "MONTHLY",
+                true,
+                List.of(),
+                false
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertNull(user.getIncomeAmount());
+
+        assertEquals(
+                new BigDecimal("50.0"),
+                user.getMedianIncomePct()
+        );
+
+        assertEquals(
+                originalBaseYear,
+                user.getIncomeBaseYear()
+        );
+
+        verify(incomeCalculationService, never())
+                .calculateMedianIncomePct(
+                        anyShort(),
+                        anyString(),
+                        any()
+                );
+    }
+
+    @Test
+    void shouldClearIncomeWhenChangedToUnknown() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "UNKNOWN",
+                null,
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                true
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertEquals("UNKNOWN", user.getIncomeInputType());
+        assertNull(user.getIncomeAmount());
+        assertNull(user.getMedianIncomePct());
+        assertNull(user.getIncomeBaseYear());
+
+        verify(eventPublisher).publishEvent(
+                new ProfileChangedEvent(userId)
+        );
+    }
+
+    @Test
+    void shouldSupportLegacyIncomeUpdateRequest() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        when(incomeCalculationService.calculateMedianIncomePct(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("3500000")
+        )).thenReturn(new BigDecimal("80.0"));
+
+        // 기존 7개 인자 생성자 사용
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("3500000"),
+                null,
+                "JEONSE",
+                true,
+                List.of()
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertEquals(
+                new BigDecimal("3500000"),
+                user.getIncomeAmount()
+        );
+
+        assertEquals(
+                new BigDecimal("80.0"),
+                user.getMedianIncomePct()
+        );
+    }
+
+    @Test
+    void shouldIncreaseProfileVersionAndPublishEventAfterIncomeUpdate() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        // 프로필 4단계까지 완료한 사용자
+        user.updateProfileStep3(
+                "[]",
+                "SINGLE",
+                (short) 0,
+                null,
+                "UNKNOWN"
+        );
+
+        user.updateProfileStep4(null);
+
+        int originalVersion = user.getProfileVersion();
+        short originalStep = user.getProfileStep();
+
+        mockIncomeProfile(userId, user);
+
+        when(incomeCalculationService.calculateMedianIncomePct(
+                (short) 3,
+                "MONTHLY",
+                new BigDecimal("3000000")
+        )).thenReturn(new BigDecimal("55.0"));
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 3,
+                "MONTHLY",
+                null,
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                false
+        );
+
+        profileService.saveProfileStep2(userId, request);
+
+        assertEquals(
+                originalVersion + 1,
+                user.getProfileVersion()
+        );
+
+        assertEquals(
+                originalStep,
+                user.getProfileStep()
+        );
+
+        verify(eventPublisher, times(1))
+                .publishEvent(
+                        new ProfileChangedEvent(userId)
+                );
+    }
+
+    @Test
+    void shouldReturnMonthlyIncomeInProfileResponse() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        var response = profileService.getProfile(userId);
+
+        assertEquals("MONTHLY", response.incomeInputType());
+
+        assertEquals(
+                new BigDecimal("3000000"),
+                response.incomeAmount()
+        );
+    }
+
+    @Test
+    void shouldReturnAnnualIncomeInProfileResponse() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "ANNUAL",
+                new BigDecimal("36000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        var response = profileService.getProfile(userId);
+
+        assertEquals("ANNUAL", response.incomeInputType());
+
+        assertEquals(
+                new BigDecimal("36000000"),
+                response.incomeAmount()
+        );
+    }
+
+    @Test
+    void shouldNotReturnIncomeAmountForBracketIncome() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "BRACKET",
+                null,
+                new BigDecimal("50.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        var response = profileService.getProfile(userId);
+
+        assertEquals("BRACKET", response.incomeInputType());
+        assertNull(response.incomeAmount());
+
+        assertEquals(
+                new BigDecimal("50.0"),
+                response.medianIncomePct()
+        );
+    }
+
+    @Test
+    void shouldNotReturnIncomeAmountForUnknownIncome() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "UNKNOWN",
+                null,
+                null
+        );
+
+        mockIncomeProfile(userId, user);
+
+        var response = profileService.getProfile(userId);
+
+        assertEquals("UNKNOWN", response.incomeInputType());
+        assertNull(response.incomeAmount());
+        assertNull(response.medianIncomePct());
+        assertNull(response.incomeBaseYear());
+    }
+
+    @Test
+    void shouldReturnUpdatedIncomeAmountAfterSavingProfile() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        when(incomeCalculationService.calculateMedianIncomePct(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("4000000")
+        )).thenReturn(new BigDecimal("90.0"));
+
+        ProfileStep2Request request = new ProfileStep2Request(
+                (short) 2,
+                "MONTHLY",
+                new BigDecimal("4000000"),
+                null,
+                "JEONSE",
+                true,
+                List.of(),
+                true
+        );
+
+        var response = profileService.saveProfileStep2(
+                userId,
+                request
+        );
+
+        assertEquals(
+                new BigDecimal("4000000"),
+                response.incomeAmount()
+        );
+
+        assertEquals(
+                new BigDecimal("90.0"),
+                response.medianIncomePct()
+        );
+    }
+
+    @Test
+    void shouldNotExposePersonalInformationInProfileToString() {
+
+        Long userId = 1L;
+
+        User user = createIncomeProfile(
+                "MONTHLY",
+                new BigDecimal("3000000"),
+                new BigDecimal("70.0")
+        );
+
+        mockIncomeProfile(userId, user);
+
+        var response = profileService.getProfile(userId);
+
+        String responseText = response.toString();
+
+        assertFalse(responseText.contains("3000000"));
+        assertFalse(responseText.contains("income-test@example.com"));
+        assertFalse(responseText.contains("01012345678"));
+
+        assertEquals(
+                "ProfileResponse[profile data redacted]",
+                responseText
         );
     }
 }
