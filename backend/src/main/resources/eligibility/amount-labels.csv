@@ -1,0 +1,2 @@
+service_id,labeled_on,payment_type,payment_amount,annual_payment_count,eligibility_covers_payment_conditions,source_quote,memo
+611000019635,2026-02-25,FIXED,300000,3,false,구직지원금 월 30만 원×3개월 (1인 최대 90만 원),"구직지원금만(취·창업 성공금 30만 원은 성공 조건부라 제외, 성공금 포함 최대 90만 원). 지급 조건 중 '구직활동 성실 수행'·'유사·중복사업 동시 참여 미해당'은 판정 규칙에 없음(D-86) → false"
