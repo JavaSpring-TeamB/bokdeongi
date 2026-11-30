@@ -21,7 +21,7 @@ function hooks(elements = {}) {
   };
   const context = { window, document, URLSearchParams, Date, Number, String, Array, Object, Error, Promise, console };
   vm.createContext(context);
-  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderWeeklySummary, renderHome, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
+  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderBenefitSummary, renderWeeklySummary, renderHome, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
   return context.__testHooks;
 }
 
@@ -166,12 +166,28 @@ test('renders the four server-provided top-level eligibility counts including re
   assert.match(hooks().eligibilityStatisticsMarkup({ totalCount: 1234, eligibleCount: 0, conditionalCount: 0, ineligibleCount: 0 }), />1,234건</);
 });
 
-test('places recommendation reasons below the title and separates closing dates from D-day tags', () => {
+test('places recommendation reasons below the title and links to benefit details', () => {
   const { benefitLink } = hooks();
   const item = { benefitId: 7, title: '긴 혜택 & 안내' };
   assert.match(benefitLink(item, '추천 <사유>'), /<strong class="benefit-summary__title">긴 혜택 &amp; 안내<\/strong><span class="benefit-summary__reason">추천 &lt;사유&gt;<\/span>/);
-  assert.match(benefitLink(item, '2026-11-30', 2), /<span class="benefit-summary__date">2026-11-30<\/span><strong class="benefit-summary__d-day">D-2<\/strong>/);
   assert.match(benefitLink(item, '추천 사유'), /href="benefit-detail\.html\?id=7"/);
+});
+
+test('keeps recommendations scrollable and omits closing-soon content from the benefit summary', () => {
+  const summary = { innerHTML: '' };
+  const api = hooks({ '#benefit-summary': summary });
+  const payload = validSummary();
+  payload.recommendations = [{ benefitId: 7, title: '추천 혜택', reason: '추천 사유' }];
+  payload.closingSoon = [{ benefitId: 8, title: '마감 혜택', applyEnd: '2026-11-30', dDay: 2 }];
+  api.authState.status = 'authenticated';
+  api.homeSummaryState.status = 'ready';
+  api.renderBenefitSummary(payload);
+  assert.match(summary.innerHTML, /class="benefit-summary__list"/);
+  assert.match(summary.innerHTML, /benefit-detail\.html\?id=7/);
+  assert.match(summary.innerHTML, /추천 사유/);
+  assert.doesNotMatch(summary.innerHTML, /마감 임박 혜택|마감 혜택|benefit-detail\.html\?id=8/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'home.css'), 'utf8');
+  assert.match(css, /\.benefit-summary__list\s*\{[^}]*max-height:\s*180px;[^}]*overflow-y:\s*auto;/);
 });
 
 test('keeps profile incomplete and eligibility updating states distinct from a completed zero-result summary', () => {

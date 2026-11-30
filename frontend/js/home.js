@@ -212,11 +212,9 @@ function renderSupportSummary(data) {
   target.innerHTML = `<div class="support-item"><p class="support-item__label">예상 수령액</p><p class="support-item__amount">${estimated}</p></div><div class="support-item"><p class="support-item__label">최대 수령액</p><p class="support-item__amount">${maximum}</p></div><p class="support-item__note">${escapeHtml(notes.join(' · '))}</p>`;
 }
 
-function benefitLink(item, description, dDay = null) {
+function benefitLink(item, description) {
   if (!item || !Number.isInteger(item.benefitId) || typeof item.title !== 'string') return '';
-  const detail = description ? dDay === null
-    ? `<span class="benefit-summary__reason">${escapeHtml(description)}</span>`
-    : `<span class="benefit-summary__deadline"><span class="benefit-summary__date">${escapeHtml(description)}</span><strong class="benefit-summary__d-day">D-${escapeHtml(dDay)}</strong></span>` : '';
+  const detail = description ? `<span class="benefit-summary__reason">${escapeHtml(description)}</span>` : '';
   return `<a class="benefit-summary__link" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}"><strong class="benefit-summary__title">${escapeHtml(item.title)}</strong>${detail}</a>`;
 }
 
@@ -318,15 +316,11 @@ function renderBenefitSummary(data) {
   const statistics = eligibilityStatisticsMarkup(data);
   const recommendations = data.recommendations.slice(0, 5);
   const nearMiss = data.nearMissBenefits.slice(0, 5);
-  const closingSoon = data.closingSoon.slice(0, 5);
   const sections = [];
   if (recommendations.length) {
     sections.push(`<section class="benefit-summary__section"><p class="benefit-description">맞춤 추천</p><div class="benefit-summary__list">${recommendations.map((item) => benefitLink(item, item.reason)).join('')}</div></section>`);
   } else if (nearMiss.length) {
     sections.push(`<section class="benefit-summary__section"><p class="benefit-description">조금만 더 확인하면 신청할 수 있어요.</p><div class="benefit-summary__list">${nearMiss.map((item) => benefitLink(item, item.reason)).join('')}</div></section>`);
-  }
-  if (closingSoon.length) {
-    sections.push(`<section class="benefit-summary__section benefit-summary__section--closing"><p class="benefit-description">마감 임박 혜택</p><div class="benefit-summary__list">${closingSoon.map((item) => benefitLink(item, item.applyEnd, item.applyEnd ? item.dDay : null)).join('')}</div></section>`);
   }
   target.innerHTML = sections.length
     ? `${statistics}${sections.join('')}`
