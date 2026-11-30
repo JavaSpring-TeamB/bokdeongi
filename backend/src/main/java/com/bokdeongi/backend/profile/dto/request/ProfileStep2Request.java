@@ -1,6 +1,7 @@
 package com.bokdeongi.backend.profile.dto.request;
 
 import jakarta.validation.constraints.*;
+
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -48,7 +49,36 @@ public record ProfileStep2Request(
                         message = "올바르지 않은 가구 유형 코드입니다."
                 )
                         String
-                > householdTypeCodes
+                > householdTypeCodes,
+
+        // true: 소득 변경
+        // false: 기존 소득 유지
+        // null: 기존 요청 방식 유지
+        Boolean incomeChanged
 
 ) {
+
+        /**
+         * 기존 요청 생성자와의 호환성을 유지한다.
+         */
+        public ProfileStep2Request(
+                Short householdSize,
+                String incomeInputType,
+                BigDecimal incomeAmount,
+                BigDecimal medianIncomePct,
+                String housingType,
+                Boolean noHouse,
+                List<String> householdTypeCodes
+        ) {
+                this(
+                        householdSize,
+                        incomeInputType,
+                        incomeAmount,
+                        medianIncomePct,
+                        housingType,
+                        noHouse,
+                        householdTypeCodes,
+                        null
+                );
+        }
 }

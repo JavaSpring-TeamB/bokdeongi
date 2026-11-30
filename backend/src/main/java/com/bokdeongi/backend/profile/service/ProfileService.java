@@ -116,6 +116,7 @@ public class ProfileService {
                 // 2단계
                 user.getHouseholdSize(),
                 user.getIncomeInputType(),
+                resolveResponseIncomeAmount(user),
                 user.getIncomeBaseYear(),
                 user.getMedianIncomePct(),
                 user.getHousingType(),
@@ -200,6 +201,9 @@ public class ProfileService {
 
     /**
      * PROF-01: 프로필 2단계 가구 정보 저장.
+     *
+     * 기존 소득 유지 및 변경을 지원하며,
+     * 가구원 수 변경 시 중위소득 비율을 재계산한다.
      */
     @Transactional
     public ProfileResponse saveProfileStep2(
@@ -224,32 +228,102 @@ public class ProfileService {
         BigDecimal incomeAmount = request.incomeAmount();
         BigDecimal medianIncomePct = request.medianIncomePct();
 
+        // 기존 소득 유지 요청 처리
+        if (Boolean.FALSE.equals(request.incomeChanged())) {
+
+            // 최초 프로필 입력 시에는 기존 소득을 유지할 수 없다.
+            if (user.getProfileStep() < 2
+                    || user.getIncomeInputType() == null) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "기존에 저장된 소득 정보가 없습니다."
+                );
+            }
+
+            // 소득 입력 방식을 변경할 경우 새로운 입력이 필요하다.
+            if (!user.getIncomeInputType().equals(incomeType)) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "소득 입력 방식을 변경하려면 "
+                                + "소득 정보를 다시 입력해 주세요."
+                );
+            }
+
+            // 기존 소득 유지 요청과 새로운 소득 입력의 충돌 방지
+            if (incomeAmount != null || medianIncomePct != null) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "기존 소득 유지 시 새로운 소득 정보를 "
+                                + "입력할 수 없습니다."
+                );
+            }
+
+            // 기존에 저장된 소득 정보를 사용한다.
+            // 암호화된 금액은 JPA Converter를 통해 복호화된다.
+            switch (incomeType) {
+
+                case "ANNUAL", "MONTHLY" ->
+                        incomeAmount = user.getIncomeAmount();
+
+                case "BRACKET" ->
+                        medianIncomePct = user.getMedianIncomePct();
+
+                case "UNKNOWN" -> {
+                    incomeAmount = null;
+                    medianIncomePct = null;
+                }
+
+                default -> throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "올바르지 않은 소득 입력 방식입니다."
+                );
+            }
+        }
+
+        // 소득 입력 방식별 검증 및 중위소득 계산
         switch (incomeType) {
+
             case "ANNUAL", "MONTHLY" -> {
-                if (incomeAmount == null || medianIncomePct != null) {
+
+                if (incomeAmount == null
+                        || medianIncomePct != null) {
+
                     throw new ResponseStatusException(
                             HttpStatus.BAD_REQUEST,
                             "금액 입력 시 소득 금액만 입력해야 합니다."
                     );
                 }
 
-                // 입력한 소득을 기준 중위소득 대비 비율로 자동 환산한다.
-                medianIncomePct = incomeCalculationService.calculateMedianIncomePct(
-                        request.householdSize(),
-                        incomeType,
-                        incomeAmount
-                );
+                // 신규 소득 또는 기존 소득을
+                // 요청된 가구원 수 기준으로 재계산한다.
+                medianIncomePct =
+                        incomeCalculationService.calculateMedianIncomePct(
+                                request.householdSize(),
+                                incomeType,
+                                incomeAmount
+                        );
             }
 
             case "BRACKET" -> {
-                if (medianIncomePct == null || incomeAmount != null) {
+
+                if (medianIncomePct == null
+                        || incomeAmount != null) {
+
                     throw new ResponseStatusException(
                             HttpStatus.BAD_REQUEST,
-                            "소득 구간 입력 시 중위소득 비율만 입력해야 합니다."
+                            "소득 구간 입력 시 중위소득 비율만 "
+                                    + "입력해야 합니다."
                     );
                 }
 
-                if (medianIncomePct.compareTo(new BigDecimal("9999.9")) > 0) {
+                if (medianIncomePct.signum() < 0
+                        || medianIncomePct.compareTo(
+                        new BigDecimal("9999.9")
+                ) > 0) {
+
                     throw new ResponseStatusException(
                             HttpStatus.BAD_REQUEST,
                             "중위소득 비율을 확인해 주세요."
@@ -258,10 +332,14 @@ public class ProfileService {
             }
 
             case "UNKNOWN" -> {
-                if (incomeAmount != null || medianIncomePct != null) {
+
+                if (incomeAmount != null
+                        || medianIncomePct != null) {
+
                     throw new ResponseStatusException(
                             HttpStatus.BAD_REQUEST,
-                            "소득 모름 선택 시 금액과 비율은 입력할 수 없습니다."
+                            "소득 모름 선택 시 금액과 비율은 "
+                                    + "입력할 수 없습니다."
                     );
                 }
             }
@@ -275,6 +353,7 @@ public class ProfileService {
         // 가구 유형 JA 코드 중복 검증
         if (request.householdTypeCodes().size()
                 != Set.copyOf(request.householdTypeCodes()).size()) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "가구 유형 코드는 중복 선택할 수 없습니다."
@@ -288,17 +367,37 @@ public class ProfileService {
                     objectMapper.writeValueAsString(
                             request.householdTypeCodes()
                     );
+
         } catch (Exception e) {
+
             throw new IllegalStateException(
                     "가구 유형 변환에 실패했습니다.", e
             );
         }
 
-        // 소득을 모르는 경우에는 기준 연도를 기록하지 않는다.
-        Short incomeBaseYear = "UNKNOWN".equals(incomeType)
-                ? null
-                : (short) Year.now(ZoneId.of("Asia/Seoul")).getValue();
+        // 소득을 모르는 경우 기준 연도를 기록하지 않는다.
+        Short incomeBaseYear;
 
+        if ("UNKNOWN".equals(incomeType)) {
+
+            incomeBaseYear = null;
+
+        } else if ("BRACKET".equals(incomeType)
+                && Boolean.FALSE.equals(request.incomeChanged())) {
+
+            // 기존 소득 구간 유지 시 기존 기준 연도도 유지
+            incomeBaseYear = user.getIncomeBaseYear();
+
+        } else {
+
+            incomeBaseYear =
+                    (short) Year.now(
+                            ZoneId.of("Asia/Seoul")
+                    ).getValue();
+        }
+
+        // 프로필 저장 및 프로필 버전 증가
+        // 소득 금액은 JPA Converter를 통해 암호화하여 저장한다.
         user.updateProfileStep2(
                 request.householdSize(),
                 incomeType,
@@ -310,7 +409,7 @@ public class ProfileService {
                 householdTypeCodesJson
         );
 
-        // 프로필 변경 이벤트 발행
+        // 변경된 프로필 기준 맞춤 혜택 재판정 요청
         applicationEventPublisher.publishEvent(
                 new ProfileChangedEvent(userId)
         );
@@ -690,5 +789,22 @@ public class ProfileService {
                     e
             );
         }
+    }
+
+    /**
+     * 금액 기반 소득 입력 방식에 한해
+     * 프로필 수정에 필요한 기존 소득 금액을 반환한다.
+     */
+    private BigDecimal resolveResponseIncomeAmount(User user) {
+
+        String incomeType = user.getIncomeInputType();
+
+        if ("MONTHLY".equals(incomeType)
+                || "ANNUAL".equals(incomeType)) {
+
+            return user.getIncomeAmount();
+        }
+
+        return null;
     }
 }
