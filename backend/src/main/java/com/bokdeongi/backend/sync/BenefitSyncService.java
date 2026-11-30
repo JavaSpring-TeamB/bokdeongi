@@ -121,6 +121,10 @@ public class BenefitSyncService {
         if (labelsApplied > 0) {
             message = (message.isEmpty() ? "" : message + " | ") + "검수 라벨 규칙 " + labelsApplied + "건 적용";
         }
+        int amountsChanged = applyAmountLabels();
+        if (amountsChanged > 0) {
+            message = (message.isEmpty() ? "" : message + " | ") + "검수 지급 금액 " + amountsChanged + "건 반영";
+        }
         String status = plan.quarantined().isEmpty() && plan.endedSkipped() == null ? "SUCCESS" : "PARTIAL";
         store.finishLog(logId, status, LocalDateTime.now(clock.withZone(ZoneOffset.UTC)), budget.used(), plan.fetched(),
                 plan.inserts().size(), plan.updates().size(), plan.endedIds().size(), plan.quarantined().size(),
@@ -174,6 +178,32 @@ public class BenefitSyncService {
             return plan.apply().size();
         } catch (RuntimeException e) {
             log.warn("검수 라벨 적용 실패(코드 규칙으로 계속): {}", e.getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * 검수한 지급 금액(HOME-01 예상 수령액)을 원문이 그대로인 혜택의 amount_detail에 넣고, 낡은 것은 비운다.
+     * 판정에는 영향이 없어 재판정하지 않는다. 실패해도 동기화 결과는 그대로 두고 경고만 남긴다.
+     *
+     * @return 넣거나 비운 혜택 수
+     */
+    int applyAmountLabels() {
+        AmountLabelCatalog catalog = AmountLabelCatalog.standard();
+        try {
+            AmountLabelPlanner.Plan plan = AmountLabelPlanner.plan(
+                    store.loadAmountTargets(catalog.labels().keySet()), catalog);
+            store.applyAmountDetails(plan.apply(), plan.clear());
+            if (!plan.stale().isEmpty()) {
+                log.info("원문이 검수 이후 바뀌어 지급 금액을 넣지 않은 혜택 {}건: {}", plan.stale().size(), plan.stale());
+            }
+            if (!plan.quoteMissing().isEmpty()) {
+                log.warn("지급 금액 근거 문구가 원문에 없어 넣지 않은 혜택 {}건: {}", plan.quoteMissing().size(),
+                        plan.quoteMissing());
+            }
+            return plan.apply().size() + plan.clear().size();
+        } catch (RuntimeException e) {
+            log.warn("검수 지급 금액 반영 실패(금액 없이 계속): {}", e.getMessage());
             return 0;
         }
     }
