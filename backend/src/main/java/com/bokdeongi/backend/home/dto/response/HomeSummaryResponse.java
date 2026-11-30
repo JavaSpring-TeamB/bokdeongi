@@ -28,19 +28,53 @@ public record HomeSummaryResponse(
 ) {
 
     /**
-     * HOME-01 수령 가능 금액 요약 DTO
+     * HOME-01 수령 가능 금액 요약
      *
-     * 예상·최대 수령액과 금액 미확인 건수를 제공한다.
-     * annualizedAmount는 중복 수급 제한을 적용하지 않은
-     * 연간 환산 참고 금액이며 실제 예상 수령액은 아니다.
+     * estimatedAmount: 개인별 지급 조건을 검증한 예상 수령액
+     * maxAmount: 산정 조건을 충족한 현금성 지원의 최대 금액 후보
+     * annualizedAmount: 전체 지원 유형의 연간 환산 참고 금액
+     * unknownAmountCount: 유효한 연간 환산 금액이 없는 혜택 건수
+     * duplicateExclusionApplied: 최대 금액 계산 시 중복 제외 여부
+     *
+     * calculableAmount: 산정 가능한 현금성 혜택의 부분 합산 참고 금액
+     * calculableBenefitCount: 참고 금액 합산에 포함된 혜택 건수
+     * excludedBenefitCount: 합산에서 제외된 현금성 혜택 건수
+     * referenceDuplicateExclusionApplied: 참고 금액 중복 제외 여부
      */
     public record AmountSummary(
             Long estimatedAmount,
             Long maxAmount,
             Long annualizedAmount,
             int unknownAmountCount,
-            boolean duplicateExclusionApplied
+            boolean duplicateExclusionApplied,
+            Long calculableAmount,
+            int calculableBenefitCount,
+            int excludedBenefitCount,
+            boolean referenceDuplicateExclusionApplied
     ) {
+
+        /**
+         * 기존 생성자 호환 유지
+         */
+        public AmountSummary(
+                Long estimatedAmount,
+                Long maxAmount,
+                Long annualizedAmount,
+                int unknownAmountCount,
+                boolean duplicateExclusionApplied
+        ) {
+            this(
+                    estimatedAmount,
+                    maxAmount,
+                    annualizedAmount,
+                    unknownAmountCount,
+                    duplicateExclusionApplied,
+                    null,
+                    0,
+                    0,
+                    false
+            );
+        }
     }
 
     /**

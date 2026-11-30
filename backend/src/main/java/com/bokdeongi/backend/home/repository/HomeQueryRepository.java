@@ -1,5 +1,6 @@
 package com.bokdeongi.backend.home.repository;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.time.LocalDateTime;
@@ -70,20 +71,35 @@ public class HomeQueryRepository {
                 ));
     }
 
-    // 사용자별 판정 결과와 혜택 정보
+    /**
+     * 현재 사용자 프로필 기준 적격 혜택 및 금액 산정 정보를 조회한다.
+     */
     public List<EligibleBenefitRow> findEligibleBenefits(long userId) {
+
         String sql = """
-                    SELECT b.id, b.title, b.max_amount, b.annual_amount,
-                           b.amount_period, b.apply_end, b.exclusions
-                    FROM eligibility_results er
-                    JOIN users u ON u.id = er.user_id
-                    JOIN benefits b ON b.id = er.benefit_id
-                    WHERE er.user_id = ?
-                      AND er.profile_version = u.profile_version
-                      AND er.result = 'ELIGIBLE'
-                      AND b.status = 'ACTIVE'
-                    ORDER BY b.id
-                    """;
+            SELECT b.id,
+                   b.title,
+                   b.max_amount,
+                   b.annual_amount,
+                   b.amount_period,
+                   b.apply_end,
+                   b.exclusions,
+                   b.amount_confidence,
+                   b.amount_source_quote,
+                   b.support_type,
+                   b.amount_detail,
+                   b.rules_status,
+                   b.code_conflict,
+                   b.unparsed_conditions
+            FROM eligibility_results er
+            JOIN users u ON u.id = er.user_id
+            JOIN benefits b ON b.id = er.benefit_id
+            WHERE er.user_id = ?
+              AND er.profile_version = u.profile_version
+              AND er.result = 'ELIGIBLE'
+              AND b.status = 'ACTIVE'
+            ORDER BY b.id
+            """;
 
         return jdbcTemplate.query(sql, (rs, rowNum) ->
                 new EligibleBenefitRow(
@@ -93,7 +109,14 @@ public class HomeQueryRepository {
                         rs.getObject("annual_amount", Long.class),
                         rs.getString("amount_period"),
                         rs.getObject("apply_end", LocalDate.class),
-                        rs.getString("exclusions")
+                        rs.getString("exclusions"),
+                        rs.getBigDecimal("amount_confidence"),
+                        rs.getString("amount_source_quote"),
+                        rs.getString("support_type"),
+                        rs.getString("amount_detail"),
+                        rs.getString("rules_status"),
+                        rs.getBoolean("code_conflict"),
+                        rs.getString("unparsed_conditions")
                 ), userId);
     }
 
@@ -162,7 +185,14 @@ public class HomeQueryRepository {
             Long annualAmount,
             String amountPeriod,
             LocalDate applyEnd,
-            String exclusions
+            String exclusions,
+            BigDecimal amountConfidence,
+            String amountSourceQuote,
+            String supportType,
+            String amountDetail,
+            String rulesStatus,
+            boolean codeConflict,
+            String unparsedConditions
     ) {
     }
 
