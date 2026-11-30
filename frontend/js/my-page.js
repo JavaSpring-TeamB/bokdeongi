@@ -89,7 +89,7 @@ let consentLoadState = 'checking';
 let consentLoadErrorStatus = null;
 let consentLoadRequestId = 0;
 let consentSubmittingType = null;
-let sensitiveCodesSaving = false;
+const profileDisabledControls = new WeakMap();
 let sensitiveWithdrawalOpener = null;
 let sensitiveConsentOpener = null;
 let documentConsentOpener = null;
@@ -311,7 +311,6 @@ function resetMyPageUserData(profileState) {
     consentLoadState = profileState === 'unauthenticated' ? 'error' : 'checking';
     consentLoadErrorStatus = profileState === 'unauthenticated' ? 401 : null;
     consentSubmittingType = null;
-    sensitiveCodesSaving = false;
 
     favoriteListRequestId += 1;
     if (favoriteListController) favoriteListController.abort();
@@ -432,7 +431,7 @@ function renderProfileEditor() {
     const field = (label, name, value, options = '') => '<label class="my-page__form-control"><span>' + label + (options.includes('required') ? ' <em aria-hidden="true">*</em>' : '') + '</span><input name="' + name + '" value="' + escapeHtml(value) + '" ' + options + '></label>';
     const selected = (value, expected) => value === expected ? ' selected' : '';
     const radio = (name, value, label, state) => '<label><input type="radio" name="' + name + '" value="' + value + '"' + (state === value ? ' checked' : '') + '> ' + label + '</label>';
-    const checks = (group, items, values) => items.map(([value, label, none]) => '<label><input type="checkbox" value="' + value + '"' + (none ? ' data-none' : '') + (values && (none ? values.length === 0 : values.includes(value)) ? ' checked' : '') + '> ' + label + '</label>').join('');
+    const checks = (group, items, values) => items.map(([value, label, none]) => '<label><input type="checkbox" name="' + group + '" value="' + value + '"' + (none ? ' data-none' : '') + (values && (none ? values.length === 0 : values.includes(value)) ? ' checked' : '') + '> ' + label + '</label>').join('');
     const accordion = (key, title, content) => '<section class="my-page__profile-accordion" data-profile-accordion="' + key + '"><button class="my-page__profile-accordion-button" type="button" aria-expanded="' + profileAccordion[key] + '" aria-controls="profile-panel-' + key + '" data-profile-accordion-toggle="' + key + '"><span>' + title + '</span><span aria-hidden="true">⌄</span></button><div class="my-page__profile-accordion-panel" id="profile-panel-' + key + '"' + (profileAccordion[key] ? '' : ' hidden') + '>' + content + '</div></section>';
     const regionData = getMyPageRegions();
     const matchedRegion = regionData?.findByCode(profileEditorState.regionCode);
@@ -463,7 +462,7 @@ function renderProfileEditor() {
             : sensitiveEnabled
                 ? '서버에서 동의 상태를 확인했어요. 저장된 민감 코드 목록은 보안상 다시 표시하지 않아요.'
                 : '동의하지 않은 상태예요. 정식 동의 문서가 연결된 뒤 동의 관리에서 동의하면 입력할 수 있어요.';
-    const sensitiveContent = '<p class="my-page__sensitive-intro">민감정보는 관련 복지 혜택을 더 정확하게 안내하기 위해 사용됩니다. 입력은 선택 사항이며, 동의 여부와 입력 내용은 변경할 수 있습니다.</p><div class="my-page__sensitive-consent"><span><strong>민감정보 수집·이용 동의</strong> <small>(선택)</small></span><button class="my-page__sensitive-view" type="button" data-open-consent-management>동의 관리</button></div><p class="my-page__sensitive-notice" data-sensitive-reason>' + sensitiveMessage + '</p><div class="my-page__sensitive-options" data-exclusive-group="sensitiveCodes"' + (sensitiveEnabled ? '' : ' hidden') + '>' + sensitiveOptions + '</div><div class="my-page__profile-form-actions"' + (sensitiveEnabled ? '' : ' hidden') + '><button class="bk-btn bk-btn--secondary bk-btn--sm" type="button" data-sensitive-codes-save' + (sensitiveCodesSaving ? ' disabled' : '') + '>' + (sensitiveCodesSaving ? '저장 중…' : '민감정보 코드 저장') + '</button></div>';
+    const sensitiveContent = '<p class="my-page__sensitive-intro">민감정보는 관련 복지 혜택을 더 정확하게 안내하기 위해 사용됩니다. 입력은 선택 사항이며, 동의 여부와 입력 내용은 변경할 수 있습니다.</p><div class="my-page__sensitive-consent"><span><strong>민감정보 수집·이용 동의</strong> <small>(선택)</small></span><button class="my-page__sensitive-view" type="button" data-open-consent-management>동의 관리</button></div><p class="my-page__sensitive-notice" data-sensitive-reason>' + sensitiveMessage + '</p><p class="my-page__form-help">선택한 항목은 아래 저장 버튼을 누르면 기존 민감정보 전체를 대체합니다. 아무 항목도 선택하지 않으면 기존 저장값을 유지합니다.</p><div class="my-page__sensitive-options" data-exclusive-group="sensitiveCodes"' + (sensitiveEnabled ? '' : ' hidden') + '>' + sensitiveOptions + '</div>';
     return '<header class="my-page__content-header"><div><h2>프로필 수정</h2><p class="my-page__content-intro">변경한 정보는 서버에 저장되며, 저장 후 최신 프로필을 다시 불러옵니다.</p></div><span class="my-page__status">' + (profileCompleted ? '프로필 등록 완료' : '프로필 입력 중') + '</span></header>' +
         '<form class="my-page__profile-form" data-profile-form novalidate>' +
         '<section class="my-page__profile-form-section"><div class="my-page__section-heading"><h3>계정 고유 정보</h3><p>계정 정보는 이 화면에서 변경할 수 없어요.</p></div><div class="my-page__profile-form-grid">' +
@@ -1213,99 +1212,24 @@ async function changeConsent(type, agreed) {
     }
 }
 
-async function saveSensitiveCodes(form) {
-    if (sensitiveCodesSaving || !hasVerifiedSensitiveConsent()) return;
+function sensitiveProfileRequest(form) {
+    const selectedCodes = selectedProfileValues(form, 'sensitiveCodes');
+    if (!selectedCodes.length) return null;
+    if (!hasVerifiedSensitiveConsent()) throw new Error('민감정보 동의 상태를 확인한 뒤 저장해 주세요.');
     const docVersion = currentConsentDocumentVersion('SENSITIVE');
-    if (!docVersion) {
-        showToast('현재 동의 문서 버전을 확인하지 못했습니다. 저장하지 않습니다.');
-        return;
-    }
     const sensitiveConsent = consentState.SENSITIVE;
-    if (!sensitiveConsent || !sensitiveConsent.consentId) {
-        showToast('서버에서 확인한 동의 정보가 없어 저장할 수 없어요. 동의 상태를 다시 확인해 주세요.');
-        return;
+    if (!docVersion || !sensitiveConsent?.consentId) {
+        throw new Error('최신 민감정보 동의 문서와 동의 상태를 확인한 뒤 저장해 주세요.');
     }
-
-    const selectedCodes = Array.from(form.querySelectorAll('[name="sensitiveCodes"]:checked'), (input) => input.value);
-    if (!selectedCodes.length) {
-        showToast('민감정보 항목을 선택하거나 ‘해당 없음’을 선택해 주세요.');
-        return;
+    if (selectedCodes.includes('NONE') && selectedCodes.length !== 1) {
+        throw new Error('민감정보 항목과 ‘해당 없음’을 함께 선택할 수 없어요.');
     }
-    const sensitiveCodes = selectedCodes.includes('NONE') ? [] : selectedCodes.filter((code) => SENSITIVE_OPTIONS.some(([allowed]) => allowed === code));
-    if (sensitiveCodes.length !== (selectedCodes.includes('NONE') ? 0 : selectedCodes.length)) {
-        showToast('허용되지 않은 민감정보 항목이 포함되어 저장할 수 없어요.');
-        return;
+    const sensitiveCodes = selectedCodes.includes('NONE') ? [] : selectedCodes;
+    if (sensitiveCodes.some((code) => !SENSITIVE_OPTIONS.some(([allowed]) => allowed === code))
+        || new Set(sensitiveCodes).size !== sensitiveCodes.length) {
+        throw new Error('허용되지 않거나 중복된 민감정보 항목이 포함되어 있어요.');
     }
-
-    const auth = window.BokdeongiAuth;
-    if (!auth || auth.getAuthenticationState() !== 'authenticated') {
-        showToast('로그인 상태를 확인한 뒤 다시 시도해 주세요.');
-        return;
-    }
-
-    const sessionId = profileSessionId;
-    sensitiveCodesSaving = true;
-    const button = form.querySelector('[data-sensitive-codes-save]');
-    if (button) { button.disabled = true; button.textContent = '저장 중…'; }
-    try {
-        const csrf = await auth.getCsrfToken();
-        const response = await auth.authenticatedFetch('/api/me/profile/step4', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
-            body: JSON.stringify({
-                sensitiveAgreed: true,
-                consentDocVersion: docVersion,
-                consentId: sensitiveConsent.consentId,
-                sensitiveCodes
-            })
-        });
-        const payload = await readProfilePayload(response);
-        if (sessionId !== profileSessionId) return;
-
-        if (response.status === 200 && payload && typeof payload === 'object' && !Array.isArray(payload)) {
-            applyProfileResponse(payload);
-            sensitiveEditState.codes = null;
-            form.querySelectorAll('[name="sensitiveCodes"]').forEach((input) => { input.checked = false; });
-            showToast('민감정보를 서버에 저장했어요. 재판정 결과 반영 시점은 별도로 확인해 주세요.');
-            return;
-        }
-
-        if (response.status === 409) {
-            sensitiveEditState.codes = null;
-            form.querySelectorAll('[name="sensitiveCodes"]').forEach((input) => { input.checked = false; });
-            await loadConsentStatus({ render: false });
-            showToast('동의 상태가 변경되어 저장하지 않았어요. 최신 동의 상태를 다시 확인해 주세요.');
-        } else if (response.status === 401) {
-            auth.clearAuthentication();
-            profileLoadState = 'unauthenticated';
-            showToast('로그인 상태가 만료되었어요. 다시 로그인해 주세요.');
-        } else if (response.status === 403) {
-            showToast('보안 확인에 실패했어요. 잠시 후 다시 시도해 주세요.');
-        } else if (response.status === 400) {
-            showToast('동의 정보 또는 민감정보 항목을 확인해 주세요.');
-        } else if (response.status >= 500) {
-            showToast('서버 오류로 민감정보 코드를 저장하지 못했어요.');
-        } else {
-            showToast('민감정보 코드를 저장하지 못했어요. 다시 시도해 주세요.');
-        }
-    } catch (error) {
-        if (sessionId !== profileSessionId) return;
-        if (error && error.type === 'unauthenticated') {
-            auth.clearAuthentication();
-            profileLoadState = 'unauthenticated';
-            showToast('로그인 상태가 만료되었어요. 다시 로그인해 주세요.');
-        } else if (error && error.type === 'csrf') {
-            showToast('보안 확인에 실패했어요. 잠시 후 다시 시도해 주세요.');
-        } else {
-            showToast('네트워크 오류로 민감정보 코드를 저장하지 못했어요.');
-        }
-    } finally {
-        sensitiveCodesSaving = false;
-        if (document.body.contains(form)) {
-            const saveButton = form.querySelector('[data-sensitive-codes-save]');
-            if (saveButton) { saveButton.disabled = !hasVerifiedSensitiveConsent(); saveButton.textContent = '민감정보 코드 저장'; }
-        }
-    }
+    return { sensitiveAgreed: true, consentDocVersion: docVersion, consentId: sensitiveConsent.consentId, sensitiveCodes };
 }
 
 function uniqueProfileCodes(values) {
@@ -1354,7 +1278,13 @@ function focusProfileError(form, section, name, message) {
 }
 
 function setProfileSaving(form, saving) {
-    form.querySelectorAll('input, select, button').forEach((element) => { element.disabled = saving; });
+    const controls = form.querySelectorAll('input, select, button');
+    if (saving) profileDisabledControls.set(form, Array.from(controls, (element) => [element, element.disabled]));
+    if (saving) controls.forEach((element) => { element.disabled = true; });
+    else {
+        profileDisabledControls.get(form)?.forEach(([element, disabled]) => { element.disabled = disabled; });
+        profileDisabledControls.delete(form);
+    }
     const submit = form.querySelector('[data-profile-save]');
     if (submit) submit.textContent = saving ? '저장 중…' : '저장';
 }
@@ -1557,7 +1487,15 @@ async function saveProfile(form) {
     const sessionId = profileSessionId;
     const draft = buildProfileDraft(form);
     const changes = changedProfileSteps(draft);
-    if (!changes.step1 && !changes.step2 && !changes.step3) {
+    let sensitiveRequest;
+    try {
+        sensitiveRequest = sensitiveProfileRequest(form);
+    } catch (failure) {
+        const error = form.querySelector('[data-profile-form-error]');
+        if (error) { error.textContent = failure.message; error.focus(); }
+        return;
+    }
+    if (!changes.step1 && !changes.step2 && !changes.step3 && !sensitiveRequest) {
         profileMode = 'view';
         renderSection();
         showToast('변경된 프로필 정보가 없어요.');
@@ -1594,6 +1532,27 @@ async function saveProfile(form) {
             savedSteps.push(request.step);
         }
 
+        if (sensitiveRequest) {
+            let result;
+            try {
+                result = await putProfileStep(auth, { step: 4, body: sensitiveRequest });
+            } catch (failure) {
+                failure.step = 4;
+                throw failure;
+            }
+            const { response, payload } = result;
+            if (sessionId !== profileSessionId) return;
+            if (!response.ok || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+                const failure = new Error(profileErrorMessage(payload, '민감정보를 저장하지 못했어요.'));
+                failure.status = response.status;
+                failure.step = 4;
+                throw failure;
+            }
+            savedSteps.push(4);
+            form.querySelectorAll('[name="sensitiveCodes"]').forEach((input) => { input.checked = false; });
+            sensitiveEditState.codes = null;
+        }
+
         const refreshed = await auth.authenticatedFetch('/api/me/profile');
         if (sessionId !== profileSessionId) return;
         const profile = await readProfilePayload(refreshed);
@@ -1609,15 +1568,19 @@ async function saveProfile(form) {
         profileLoadErrorStatus = null;
         profileMode = 'view';
         renderSection();
-        showToast('프로필을 서버에 저장했어요.');
+        showToast(sensitiveRequest ? '프로필과 민감정보를 서버에 저장했어요. 저장된 민감정보 항목은 다시 표시하지 않아요.' : '프로필을 서버에 저장했어요.');
     } catch (failure) {
         if (sessionId !== profileSessionId) return;
+        if (failure?.step === 4 && failure.status === 409) await loadConsentStatus({ render: false });
         const status = failure && Number.isInteger(failure.status) ? failure.status : null;
         let message = failure?.message || '네트워크 오류로 프로필을 저장하지 못했어요. 입력한 내용을 확인한 뒤 다시 시도해 주세요.';
         if (status === 401) message = '로그인 상태가 만료되었어요. 입력한 내용을 확인한 뒤 다시 로그인해 주세요.';
         else if (status === 403) message = '보안 확인에 실패했어요. 잠시 후 다시 시도해 주세요.';
         else if (status === 404) message = '프로필 정보를 찾을 수 없어요. 로그인 상태를 확인해 주세요.';
         else if (status !== null && status >= 500) message = '서버 오류로 저장 결과를 확인하지 못했어요. 입력한 내용은 유지되어 있어요.';
+        if (failure?.step === 4 && status === 409) message = '민감정보 동의 상태가 변경되어 저장하지 않았어요. 동의 관리에서 최신 상태를 확인한 뒤 다시 시도해 주세요.';
+        else if (failure?.step === 4 && status === null) message = '네트워크 오류로 민감정보를 저장하지 못했어요. 선택 내용은 유지되어 있어요.';
+        else if (failure?.step === 4 && status >= 500) message = '서버 오류로 민감정보를 저장하지 못했어요. 선택 내용은 유지되어 있어요.';
         if (savedSteps.length) {
             message = '프로필 ' + savedSteps.join(', ') + '단계는 저장되었지만 이후 처리에 실패했어요. ' + message;
         }
@@ -1739,12 +1702,6 @@ function setupInteractions() {
             consentLoadState = 'checking';
             renderSection();
             void loadConsentStatus();
-            return;
-        }
-        const sensitiveCodesSave = event.target.closest('[data-sensitive-codes-save]');
-        if (sensitiveCodesSave) {
-            const form = sensitiveCodesSave.closest('[data-profile-form]');
-            if (form) void saveSensitiveCodes(form);
             return;
         }
         if (event.target.closest('[data-sensitive-consent-view]')) { openSensitiveConsentDialog(event.target.closest('[data-sensitive-consent-view]')); return; }
