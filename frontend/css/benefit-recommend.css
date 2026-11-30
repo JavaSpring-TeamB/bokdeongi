@@ -18,7 +18,7 @@
 
 .benefit-recommend-page[data-status="eligible"] .recommend-banner { background-image: url("../img/benefit_banner_logo.png"); }
 .benefit-recommend-page[data-status="conditional"] .recommend-banner { background-image: url("../img/benefit_banner_logo2.png"); }
-.benefit-recommend-page[data-status="near-miss"] .recommend-banner { background-image: url("../img/benefit_banner_logo3.png"); }
+.benefit-recommend-page[data-status="near-miss"] .recommend-banner { background-image: linear-gradient(90deg, var(--recommend-theme-light) 45%, transparent 75%), url("../img/benefit_banner_logo3.png"); background-position: center, right center; background-size: 100% 100%, auto 100%; }
 
 .recommend-page {
     padding: var(--space-md) 0 var(--space-xxl);
@@ -38,20 +38,20 @@
 
 .recommend-banner {
     display: flex;
-    min-height: 164px;
+    min-height: var(--banner-standard-min-height);
     align-items: center;
     gap: var(--space-md);
-    padding: 28px 32px;
+    padding: var(--banner-standard-padding-block) var(--banner-standard-padding-inline);
     border-radius: var(--radius-lg);
     background-color: var(--recommend-theme-light);
     background-image: none;
-    background-position: center;
+    background-position: right center;
     background-repeat: no-repeat;
     background-size: cover;
     transition: background-color .18s ease;
 }
 
-.recommend-banner > div { max-width: 60%; }
+.recommend-banner > div { min-width: 0; max-width: 60%; }
 
 .recommend-banner h1 {
     margin: 0;
@@ -63,6 +63,8 @@
     font-style: normal;
     transition: color .18s ease;
 }
+
+[data-theme="dark"] .recommend-banner h1 em { color: color-mix(in srgb, var(--recommend-theme) 35%, var(--color-text)); }
 
 .recommend-banner p {
     margin: var(--space-xs) 0 0;
@@ -1038,10 +1040,18 @@
 }
 
 @media (max-width: 767px) {
+    .benefit-recommend-page[data-status="near-miss"] .recommend-banner { background-image: url("../img/benefit_banner_logo3.png"); background-position: right bottom; background-size: auto 130px; }
     .recommend-banner {
-        min-height: 152px;
-        padding: 24px 20px;
+        min-height: 0;
+        display: block;
+        padding: var(--banner-mobile-padding-block) var(--banner-mobile-padding-inline) 150px;
+        background-position: right bottom;
+        background-size: auto 130px;
     }
+
+    .recommend-banner > div { max-width: none; }
+
+    .recommend-banner h1 { word-break: keep-all; overflow-wrap: normal; }
 
     .recommend-banner h1 {
         font-size: var(--font-size-card-title);

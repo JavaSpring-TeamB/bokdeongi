@@ -303,7 +303,6 @@
 }
 
 .application-progress-track span {
-    --progress: 0%;
     display: block;
     width: var(--progress, 0%);
     height: 100%;

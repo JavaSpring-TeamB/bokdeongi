@@ -186,12 +186,12 @@ button.weekly-item { cursor: pointer; }
   .home-guest__feature { min-height: 0; }
   .benefit-summary__list, .weekly-new-benefits__list { max-height: none; overflow-y: visible; }
   .home-hero { min-height: auto; margin-top: var(--space-lg); background-image: none; }
-  .home-hero::before { position: absolute; top: 0; right: 0; width: 100%; height: 170px; background: url("../img/index_banner.png") center top / auto 170px no-repeat; content: ""; opacity: .34; }
+  .home-hero__message::after { display: block; height: 140px; margin-top: var(--space-md); background: url("../img/index_banner.png") center / auto 140px no-repeat; content: ""; }
   .home-hero__content { min-height: auto; flex-direction: column; align-items: stretch; padding: 28px 20px 20px; }
   .home-hero__message { position: relative; max-width: 330px; }
   .home-hero h1 { font-size: 1.75rem; }
   .home-hero p { font-size: var(--font-size-caption); }
-  .home-quick-links { width: 100%; grid-template-columns: 1fr; gap: var(--space-sm); margin-top: 106px; }
+  .home-quick-links { width: 100%; grid-template-columns: 1fr; gap: var(--space-sm); margin-top: var(--space-md); }
   .quick-link { min-height: 72px; flex-direction: row; justify-content: flex-start; padding: 0 var(--space-md); text-align: left; }
   .quick-link__icon { width: 48px; height: 48px; flex-basis: 48px; }
   .quick-link__icon svg { width: 26px; height: 26px; }
