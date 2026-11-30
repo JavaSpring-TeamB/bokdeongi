@@ -94,7 +94,9 @@ function validSummary() {
       maxAmount: null,
       annualizedAmount: 1200000,
       unknownAmountCount: 2,
-      duplicateExclusionApplied: false
+      duplicateExclusionApplied: false,
+      conditionalAmount: null,
+      conditionalBenefitCount: 0
     },
     closingSoon: [],
     applicationSummary: { inProgressCount: 0, completedCount: 0, items: [] },
@@ -144,6 +146,7 @@ test('renders server amounts as null, zero, or formatted won without substitutin
   assert.match(support.innerHTML, /연간 환산 참고 금액 1,200,000원/);
   assert.match(support.innerHTML, /금액 정보 미확인 혜택 2건/);
   assert.doesNotMatch(support.innerHTML, /7,777,777/);
+  assert.doesNotMatch(support.innerHTML, /support-item--conditional/);
 
   summary.amountSummary.estimatedAmount = 0;
   summary.amountSummary.maxAmount = 1234567890123;
@@ -155,9 +158,38 @@ test('renders server amounts as null, zero, or formatted won without substitutin
   assert.match(support.innerHTML, /중복 수급 제외 규칙을 반영했어요/);
 });
 
+test('renders conditional amount and count only when the amount is available, including zero', () => {
+  const support = { innerHTML: '' };
+  const api = hooks({ '#support-summary': support });
+  api.authState.status = 'authenticated';
+  api.homeSummaryState.status = 'ready';
+  const summary = validSummary();
+  summary.amountSummary.conditionalAmount = 0;
+  summary.amountSummary.conditionalBenefitCount = 1;
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /조건 확인 필요 금액/);
+  assert.match(support.innerHTML, /support-item--conditional[\s\S]*?0원/);
+  assert.match(support.innerHTML, /1건/);
+  assert.match(support.innerHTML, /실제 지급 조건 및 중복 수급 여부 확인이 필요한 참고 금액입니다/);
+
+  summary.amountSummary.conditionalAmount = 1234567890123;
+  summary.amountSummary.conditionalBenefitCount = 12;
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /1,234,567,890,123원/);
+  assert.match(support.innerHTML, /12건/);
+  assert.match(support.innerHTML, /예상 수령액<\/p><p class="support-item__amount">산정 준비 중/);
+  assert.match(support.innerHTML, /최대 수령액<\/p><p class="support-item__amount">산정 준비 중/);
+});
+
 test('rejects malformed HOME-01 data instead of rendering it as a real dashboard', () => {
   const invalid = validSummary();
   invalid.amountSummary.unknownAmountCount = '2';
+  assert.equal(hooks().isHomeSummaryResponse(invalid), false);
+  invalid.amountSummary.unknownAmountCount = 2;
+  invalid.amountSummary.conditionalAmount = '1000';
+  assert.equal(hooks().isHomeSummaryResponse(invalid), false);
+  invalid.amountSummary.conditionalAmount = 1000;
+  invalid.amountSummary.conditionalBenefitCount = null;
   assert.equal(hooks().isHomeSummaryResponse(invalid), false);
 });
 

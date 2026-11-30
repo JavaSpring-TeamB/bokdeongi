@@ -43,6 +43,14 @@
 .support-item + .support-item { border-left: 1px solid var(--color-border); }
 .support-item__label { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
 .support-item__amount { margin: var(--space-xs) 0 0; color: var(--color-primary-text); font-size: var(--font-size-statistic); font-weight: 700; letter-spacing: -.04em; line-height: 1.3; overflow-wrap: anywhere; }
+.support-item--conditional { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--color-border); background: var(--color-warning-light); }
+.support-item + .support-item--conditional { border-left: 0; }
+.support-item__conditional-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-sm); }
+.support-item__count, .support-item__conditional-note { color: var(--color-text-secondary); font-size: var(--font-size-caption); }
+.support-item--conditional .support-item__amount { color: var(--color-warning); }
+.support-item__conditional-note { margin: var(--space-xs) 0 0; overflow-wrap: anywhere; }
+[data-theme="dark"] .support-item--conditional { background: var(--color-status-yellow-bg); }
+[data-theme="dark"] .support-item--conditional .support-item__amount { color: var(--color-status-yellow-text); }
 .support-item__note { grid-column: 1 / -1; margin: 0; padding: 0 16px 12px; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
 .support-summary > .login-required { grid-column: 1 / -1; }
 .support-summary > .dashboard-state { grid-column: 1 / -1; }
