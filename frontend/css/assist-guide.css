@@ -16,23 +16,10 @@
     background-size: 100% 100%, auto 100%;
 }
 
-.guide-banner::before {
-    position: absolute;
-    z-index: 2;
-    top: 28px;
-    bottom: 28px;
-    left: 32px;
-    width: 4px;
-    border-radius: 999px;
-    background: var(--color-primary);
-    content: "";
-}
-
 .guide-banner__copy {
     position: relative;
     z-index: 1;
     min-width: 0;
-    padding-left: 12px;
 }
 
 .assist-guide-page .guide-banner h1 {
@@ -452,11 +439,6 @@
         background-image: url("../img/assist04_banner.png");
         background-position: right bottom;
         background-size: auto 130px;
-    }
-
-    .guide-banner::before {
-        left: 20px;
-        bottom: 150px;
     }
 
     .guide-banner__character {
