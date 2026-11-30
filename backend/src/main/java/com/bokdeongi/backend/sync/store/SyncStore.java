@@ -4,6 +4,7 @@ import com.bokdeongi.backend.benefit.service.DocumentPrepBuilder.MasterDoc;
 import com.bokdeongi.backend.eligibility.Rule;
 import com.bokdeongi.backend.eligibility.store.JsonText;
 import com.bokdeongi.backend.eligibility.label.LabelRuleCatalog;
+import com.bokdeongi.backend.sync.AmountLabelPlanner;
 import com.bokdeongi.backend.sync.BenefitMapper;
 import com.bokdeongi.backend.sync.BenefitRow;
 import com.bokdeongi.backend.sync.ChangeDetector;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -338,6 +340,42 @@ public class SyncStore {
         }
         jdbc.batchUpdate("UPDATE benefits SET rules_status = ?, unparsed_conditions = ?, target_scope = ? WHERE id = ?",
                 benefitArgs);
+    }
+
+    // ------------------------------------------------------------------ 검수 지급 금액 (HOME-01)
+
+    /** 금액 검수가 있는 서비스와, 지금 amount_detail이 들어 있는 혜택(검수에서 빠졌으면 비우기 위해) */
+    public List<AmountLabelPlanner.AmountTarget> loadAmountTargets(Collection<String> serviceIds) {
+        RowMapper<AmountLabelPlanner.AmountTarget> mapper = (rs, n) -> new AmountLabelPlanner.AmountTarget(
+                rs.getLong("id"), rs.getString("service_id"), localDateTime(rs, "api_modified_at"),
+                java.util.stream.Stream.of(rs.getString("title"), rs.getString("target_text"),
+                                rs.getString("criteria_text"), rs.getString("content_text"),
+                                rs.getString("apply_method_text"))
+                        .filter(java.util.Objects::nonNull).toList(),
+                rs.getString("amount_detail"));
+        String select = """
+                SELECT id, service_id, api_modified_at, title, target_text, criteria_text, content_text,
+                       apply_method_text, amount_detail FROM benefits WHERE """;
+        Map<Long, AmountLabelPlanner.AmountTarget> out = new LinkedHashMap<>();
+        for (List<String> chunk : chunks(new ArrayList<>(serviceIds))) {
+            String in = String.join(", ", Collections.nCopies(chunk.size(), "?"));
+            jdbc.query(select + "service_id IN (" + in + ")", mapper, chunk.toArray()).forEach(t -> out.put(t.id(), t));
+        }
+        jdbc.query(select + "amount_detail IS NOT NULL", mapper).forEach(t -> out.putIfAbsent(t.id(), t));
+        return new ArrayList<>(out.values());
+    }
+
+    /** 검수 금액을 넣고 낡은 것은 비운다 */
+    @Transactional
+    public void applyAmountDetails(List<AmountLabelPlanner.AmountApply> apply, List<Long> clear) {
+        if (!apply.isEmpty()) {
+            jdbc.batchUpdate("UPDATE benefits SET amount_detail = ? WHERE id = ?",
+                    apply.stream().map(a -> new Object[] {a.detailJson(), a.id()}).toList());
+        }
+        if (!clear.isEmpty()) {
+            jdbc.batchUpdate("UPDATE benefits SET amount_detail = NULL WHERE id = ?",
+                    clear.stream().map(id -> new Object[] {id}).toList());
+        }
     }
 
     private void addRuleArgs(List<Object[]> out, long benefitId, BenefitRow row) {

@@ -197,7 +197,7 @@ function applyProfileResponse(profile) {
         housingType: displayValue(profile.housingType, ''),
         hasHouse: profile.hasHouse === null || profile.hasHouse === undefined ? '' : String(profile.hasHouse),
         incomeInputType: displayValue(profile.incomeInputType, ''),
-        incomeAmount: '',
+        incomeAmount: profile.incomeAmount === null || profile.incomeAmount === undefined ? '' : String(profile.incomeAmount).replace(/\B(?=(\d{3})+(?!\d))/g, ','),
         incomeBaseYear: profile.incomeBaseYear === null || profile.incomeBaseYear === undefined ? '' : String(profile.incomeBaseYear),
         medianIncomePct: profile.medianIncomePct === null || profile.medianIncomePct === undefined ? '' : String(profile.medianIncomePct),
         maritalStatus: displayValue(profile.maritalStatus, ''),
@@ -470,9 +470,9 @@ function renderProfileEditor() {
         field('이메일', 'email', profileValue('basics', '이메일'), 'type="email" disabled') +
         '</div></section>' +
         accordion('basic', '기본 정보', '<div class="my-page__profile-form-grid">' + field('생년월일', 'birthDate', birthDate, 'type="date" required max="' + new Date().toISOString().slice(0, 10) + '"') + '<fieldset class="my-page__choice-field"><legend>성별 <em aria-hidden="true">*</em></legend><div>' + radio('gender', 'M', '남성', profileEditorState.gender) + radio('gender', 'F', '여성', profileEditorState.gender) + '</div></fieldset><label class="my-page__form-control"><span>시·도 <em aria-hidden="true">*</em></span><select name="sido" required' + (regionControlsDisabled ? ' disabled' : '') + '><option value="">시·도 선택</option>' + regionOptions + '</select></label><label class="my-page__form-control"><span>시·군·구 <em aria-hidden="true">*</em></span><select name="regionCode" required' + (regionControlsDisabled || !selectedSido || !sigunguRegions.length ? ' disabled' : '') + '><option value="">' + (selectedSido ? '시·군·구 선택' : '시·도를 먼저 선택해 주세요.') + '</option>' + sigunguOptions + '</select></label></div><p class="my-page__form-help" data-profile-region-message>' + escapeHtml(regionMessage) + '</p>' + (regionLoadState === 'error' ? '<button class="bk-btn bk-btn--outline bk-btn--sm" type="button" data-profile-region-retry>지역 목록 다시 불러오기</button>' : '') + '</div>') +
-        accordion('household', '가구 및 주거 정보', '<div class="my-page__profile-form-grid"><label class="my-page__form-control"><span>가구원 수 <em aria-hidden="true">*</em></span><select name="householdSize" required><option value="">선택해 주세요.</option>' + ['1', '2', '3', '4', '5'].map((value) => '<option value="' + value + '"' + selected(profileEditorState.householdSize, value) + '>' + (value === '5' ? '5명 이상' : value + '명') + '</option>').join('') + '</select></label><fieldset class="my-page__choice-field"><legend>주거 형태 <em aria-hidden="true">*</em></legend><div>' + radio('housingType', 'OWN', '자가', profileEditorState.housingType) + radio('housingType', 'JEONSE', '전세', profileEditorState.housingType) + radio('housingType', 'MONTHLY', '월세', profileEditorState.housingType) + radio('housingType', 'ETC', '기타', profileEditorState.housingType) + '</div></fieldset><fieldset class="my-page__choice-field"><legend>주택 보유 여부 <em aria-hidden="true">*</em></legend><div>' + radio('hasHouse', 'true', '보유', profileEditorState.hasHouse) + radio('hasHouse', 'false', '미보유', profileEditorState.hasHouse) + '</div></fieldset></div>') +
+        accordion('household', '가구 및 주거 정보', '<div class="my-page__profile-form-grid"><label class="my-page__form-control"><span>가구원 수 <em aria-hidden="true">*</em></span><select name="householdSize" required><option value="">선택해 주세요.</option>' + ['1', '2', '3', '4', '5'].map((value) => '<option value="' + value + '"' + selected(profileEditorState.householdSize, value) + '>' + (value === '5' ? '5명 이상' : value + '명') + '</option>').join('') + '</select></label><fieldset class="my-page__multi-choice" data-exclusive-group="householdTypes"><legend>가구 유형 <em aria-hidden="true">*</em></legend><div>' + checks('householdTypes', [['JA0404', '1인 가구'], ['JA0403', '한부모 가구'], ['JA0403', '조손 가구'], ['JA0411', '다자녀 가구'], ['JA0413', '신규 전입 가구'], ['JA0414', '확대가족'], ['NONE', '해당 없음', true]], profileEditorState.householdTypes) + '</div></fieldset><fieldset class="my-page__choice-field"><legend>주거 형태 <em aria-hidden="true">*</em></legend><div>' + radio('housingType', 'OWN', '자가', profileEditorState.housingType) + radio('housingType', 'JEONSE', '전세', profileEditorState.housingType) + radio('housingType', 'MONTHLY', '월세', profileEditorState.housingType) + radio('housingType', 'ETC', '기타', profileEditorState.housingType) + '</div></fieldset><fieldset class="my-page__choice-field"><legend>주택 보유 여부 <em aria-hidden="true">*</em></legend><div>' + radio('hasHouse', 'true', '보유', profileEditorState.hasHouse) + radio('hasHouse', 'false', '미보유', profileEditorState.hasHouse) + '</div></fieldset></div>') +
         accordion('income', '소득 정보', '<p class="my-page__form-help">금액 입력 시 서버가 기준 중위소득 비율과 기준 연도를 계산합니다. 중위소득 비율을 알고 있다면 직접 입력할 수 있어요.</p><fieldset class="my-page__choice-field"><legend>입력 방식 <em aria-hidden="true">*</em></legend><div>' + radio('incomeInputType', 'ANNUAL', '연소득', profileEditorState.incomeInputType) + radio('incomeInputType', 'MONTHLY', '월소득', profileEditorState.incomeInputType) + radio('incomeInputType', 'BRACKET', '중위소득 비율', profileEditorState.incomeInputType) + radio('incomeInputType', 'UNKNOWN', '잘 모르겠어요', profileEditorState.incomeInputType) + '</div></fieldset><div class="my-page__profile-form-grid" data-income-amount-fields' + (incomeAmountVisible ? '' : ' hidden') + '>' + field('소득 금액', 'incomeAmount', profileEditorState.incomeAmount, 'type="text" inputmode="numeric" autocomplete="off" placeholder="예: 2,500,000"' + (incomeAmountVisible ? ' required' : ' disabled')) + '<label class="my-page__form-control"><span>현재 계산 비율</span><input value="' + escapeHtml(profileEditorState.medianIncomePct ? profileEditorState.medianIncomePct + '%' : '저장 후 표시') + '" type="text" readonly></label><label class="my-page__form-control"><span>서버 기준 연도</span><input value="' + escapeHtml(profileEditorState.incomeBaseYear || '저장 후 표시') + '" type="text" readonly></label></div><div class="my-page__profile-form-grid" data-income-bracket-fields' + (incomeBracketVisible ? '' : ' hidden') + '>' + field('중위소득 비율', 'medianIncomePct', profileEditorState.medianIncomePct, 'type="number" min="0" max="9999.9" step="0.1" inputmode="decimal"' + (incomeBracketVisible ? ' required' : ' disabled')) + '</div>') +
-        accordion('additional', '추가 정보', '<div class="my-page__profile-form-grid"><fieldset class="my-page__choice-field"><legend>혼인 여부</legend><div>' + radio('maritalStatus', 'SINGLE', '미혼', profileEditorState.maritalStatus) + radio('maritalStatus', 'MARRIED', '기혼', profileEditorState.maritalStatus) + radio('maritalStatus', 'ETC', '기타', profileEditorState.maritalStatus) + '</div></fieldset><label class="my-page__form-control"><span>자녀 수</span><select name="childrenCount"><option value="">선택해 주세요.</option><option value="0"' + selected(profileEditorState.childrenCount, '0') + '>없음</option><option value="1"' + selected(profileEditorState.childrenCount, '1') + '>1명</option><option value="2"' + selected(profileEditorState.childrenCount, '2') + '>2명</option><option value="3"' + selected(profileEditorState.childrenCount, '3') + '>3명</option><option value="4+"' + selected(profileEditorState.childrenCount, '4+') + '>4명 이상</option></select></label><label class="my-page__form-control" data-exact-children-field' + (exactChildrenVisible ? '' : ' hidden') + '><span>정확한 자녀 수</span><input name="childrenExact" type="number" min="4" inputmode="numeric" value="' + escapeHtml(profileEditorState.childrenExact) + '"' + (exactChildrenVisible ? ' required' : ' disabled') + '></label><label class="my-page__form-control" data-youngest-field' + (childVisible ? '' : ' hidden') + '><span>막내 자녀 출생연도</span><input name="youngestYear" type="number" min="1900" max="' + currentYear + '" inputmode="numeric" value="' + escapeHtml(profileEditorState.youngestYear) + '"' + (childVisible ? ' required' : ' disabled') + '></label></div><fieldset class="my-page__multi-choice" data-exclusive-group="householdTypes"><legend>가구 유형 <em aria-hidden="true">*</em></legend><div>' + checks('householdTypes', [['JA0404', '1인 가구'], ['JA0403', '한부모 가구'], ['JA0403', '조손 가구'], ['JA0411', '다자녀 가구'], ['JA0413', '신규 전입 가구'], ['JA0414', '확대가족'], ['NONE', '해당 없음', true]], profileEditorState.householdTypes) + '</div></fieldset>' + statusGroupFields + '<fieldset class="my-page__choice-field"><legend>복지 수급 상태</legend><div>' + radio('welfareStatus', 'BASIC', '기초생활수급자', profileEditorState.welfareStatus) + radio('welfareStatus', 'NEAR_POOR', '차상위계층', profileEditorState.welfareStatus) + radio('welfareStatus', 'NONE', '해당 없음', profileEditorState.welfareStatus) + radio('welfareStatus', 'UNKNOWN', '잘 모르겠어요', profileEditorState.welfareStatus) + '</div></fieldset>') +
+        accordion('additional', '추가 정보', '<div class="my-page__profile-form-grid"><fieldset class="my-page__choice-field"><legend>혼인 여부</legend><div>' + radio('maritalStatus', 'SINGLE', '미혼', profileEditorState.maritalStatus) + radio('maritalStatus', 'MARRIED', '기혼', profileEditorState.maritalStatus) + radio('maritalStatus', 'ETC', '기타', profileEditorState.maritalStatus) + '</div></fieldset><label class="my-page__form-control"><span>자녀 수</span><select name="childrenCount"><option value="">선택해 주세요.</option><option value="0"' + selected(profileEditorState.childrenCount, '0') + '>없음</option><option value="1"' + selected(profileEditorState.childrenCount, '1') + '>1명</option><option value="2"' + selected(profileEditorState.childrenCount, '2') + '>2명</option><option value="3"' + selected(profileEditorState.childrenCount, '3') + '>3명</option><option value="4+"' + selected(profileEditorState.childrenCount, '4+') + '>4명 이상</option></select></label><label class="my-page__form-control" data-exact-children-field' + (exactChildrenVisible ? '' : ' hidden') + '><span>정확한 자녀 수</span><input name="childrenExact" type="number" min="4" inputmode="numeric" value="' + escapeHtml(profileEditorState.childrenExact) + '"' + (exactChildrenVisible ? ' required' : ' disabled') + '></label><label class="my-page__form-control" data-youngest-field' + (childVisible ? '' : ' hidden') + '><span>막내 자녀 출생연도</span><input name="youngestYear" type="number" min="1900" max="' + currentYear + '" inputmode="numeric" value="' + escapeHtml(profileEditorState.youngestYear) + '"' + (childVisible ? ' required' : ' disabled') + '></label></div>' + statusGroupFields + '<fieldset class="my-page__choice-field"><legend>복지 수급 상태</legend><div>' + radio('welfareStatus', 'BASIC', '기초생활수급자', profileEditorState.welfareStatus) + radio('welfareStatus', 'NEAR_POOR', '차상위계층', profileEditorState.welfareStatus) + radio('welfareStatus', 'NONE', '해당 없음', profileEditorState.welfareStatus) + radio('welfareStatus', 'UNKNOWN', '잘 모르겠어요', profileEditorState.welfareStatus) + '</div></fieldset>') +
         accordion('sensitive', '민감정보 관리 (선택)', sensitiveContent) +
         '<p class="my-page__form-error" data-profile-form-error role="alert" tabindex="-1"></p><div class="my-page__profile-form-actions"><button class="bk-btn bk-btn--outline bk-btn--md" type="button" data-profile-cancel' + (profileSaving ? ' disabled' : '') + '>취소</button><button class="bk-btn bk-btn--primary bk-btn--md" type="submit" data-profile-save' + (profileSaving ? ' disabled' : '') + '>' + (profileSaving ? '저장 중…' : '저장') + '</button></div></form>';
 }
@@ -1327,6 +1327,8 @@ function changedProfileSteps(draft) {
     const current = profileResponse;
     if (!current) return { step1: true, step2: true, step3: true };
 
+    const incomeChanged = profileIncomeChanged(draft);
+
     const step1 = draft.birthDate !== String(current.birthDate || '')
         || draft.gender !== String(current.gender || '')
         || draft.regionCode !== String(current.regionCode || '');
@@ -1335,14 +1337,27 @@ function changedProfileSteps(draft) {
         || draft.housingType !== String(current.housingType || '')
         || (draft.hasHouse === 'true') !== current.hasHouse
         || !sameProfileCodes(draft.householdTypeCodes, current.householdTypeCodes)
-        || draft.incomeAmountText !== ''
-        || draft.medianIncomePctText !== String(current.medianIncomePct ?? '');
+        || incomeChanged;
     const step3 = draft.maritalStatus !== String(current.maritalStatus || '')
         || draft.childrenCount !== Number(current.childrenCount)
         || draft.youngestChildBirthYear !== (current.youngestChildBirthYear ?? null)
         || draft.welfareStatus !== String(current.welfareStatus || '')
         || !sameProfileCodes(draft.statusCodes, current.statusCodes);
     return { step1, step2, step3 };
+}
+
+function profileIncomeChanged(draft) {
+    const current = profileResponse;
+    if (!current || draft.incomeInputType !== String(current.incomeInputType || '')) return true;
+    if (['ANNUAL', 'MONTHLY'].includes(draft.incomeInputType)) {
+        if (draft.incomeAmountText === '') return current.incomeAmount !== null && current.incomeAmount !== undefined;
+        return Number(draft.incomeAmountText) !== Number(current.incomeAmount);
+    }
+    if (draft.incomeInputType === 'BRACKET') {
+        if (draft.medianIncomePctText === '') return current.medianIncomePct !== null && current.medianIncomePct !== undefined;
+        return Number(draft.medianIncomePctText) !== Number(current.medianIncomePct);
+    }
+    return false;
 }
 
 function validateProfileDraft(form, draft, changes) {
@@ -1375,14 +1390,14 @@ function validateProfileDraft(form, draft, changes) {
             focusProfileError(form, 'income', 'incomeInputType', '소득 입력 방식을 선택해 주세요.');
             return false;
         }
-        if (['ANNUAL', 'MONTHLY'].includes(draft.incomeInputType)) {
+        if (profileIncomeChanged(draft) && ['ANNUAL', 'MONTHLY'].includes(draft.incomeInputType)) {
             const incomeAmount = Number(draft.incomeAmountText);
             if (!draft.incomeAmountText || !Number.isSafeInteger(incomeAmount) || incomeAmount <= 0) {
                 focusProfileError(form, 'income', 'incomeAmount', '소득 금액은 0원보다 큰 값으로 다시 입력해 주세요.');
                 return false;
             }
         }
-        if (draft.incomeInputType === 'BRACKET') {
+        if (profileIncomeChanged(draft) && draft.incomeInputType === 'BRACKET') {
             const medianIncomePct = Number(draft.medianIncomePctText);
             if (!draft.medianIncomePctText || !Number.isFinite(medianIncomePct) || medianIncomePct < 0 || medianIncomePct > 9999.9) {
                 focusProfileError(form, 'income', 'medianIncomePct', '중위소득 비율을 0~9999.9 사이로 입력해 주세요.');
@@ -1429,13 +1444,15 @@ function profileStepRequests(draft, changes) {
     }
     if (changes.step2) {
         const amountType = ['ANNUAL', 'MONTHLY'].includes(draft.incomeInputType);
+        const incomeChanged = profileIncomeChanged(draft);
         requests.push({
             step: 2,
             body: {
                 householdSize: draft.householdSize,
                 incomeInputType: draft.incomeInputType,
-                incomeAmount: amountType ? Number(draft.incomeAmountText) : null,
-                medianIncomePct: draft.incomeInputType === 'BRACKET' ? Number(draft.medianIncomePctText) : null,
+                incomeAmount: incomeChanged && amountType ? Number(draft.incomeAmountText) : null,
+                medianIncomePct: incomeChanged && draft.incomeInputType === 'BRACKET' ? Number(draft.medianIncomePctText) : null,
+                incomeChanged,
                 housingType: draft.housingType,
                 noHouse: draft.hasHouse === 'false',
                 householdTypeCodes: uniqueProfileCodes(draft.householdTypeCodes)
