@@ -21,7 +21,7 @@ function hooks(elements = {}) {
   };
   const context = { window, document, URLSearchParams, Date, Number, String, Array, Object, Error, Promise, console };
   vm.createContext(context);
-  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderBenefitSummary, renderWeeklySummary, renderHome, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
+  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderSupportSummary, renderBenefitSummary, renderWeeklySummary, renderHome, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
   return context.__testHooks;
 }
 
@@ -129,6 +129,30 @@ test('shows the guest introduction only when unauthenticated and restores the da
 
 test('accepts the HOME-01 DTO shape including nullable monetary fields', () => {
   assert.equal(hooks().isHomeSummaryResponse(validSummary()), true);
+});
+
+test('renders server amounts as null, zero, or formatted won without substituting reference totals', () => {
+  const support = { innerHTML: '' };
+  const api = hooks({ '#support-summary': support });
+  api.authState.status = 'authenticated';
+  api.homeSummaryState.status = 'ready';
+  const summary = validSummary();
+  summary.amountSummary.calculableAmount = 7777777;
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /예상 수령액<\/p><p class="support-item__amount">산정 준비 중/);
+  assert.match(support.innerHTML, /최대 수령액<\/p><p class="support-item__amount">산정 준비 중/);
+  assert.match(support.innerHTML, /연간 환산 참고 금액 1,200,000원/);
+  assert.match(support.innerHTML, /금액 정보 미확인 혜택 2건/);
+  assert.doesNotMatch(support.innerHTML, /7,777,777/);
+
+  summary.amountSummary.estimatedAmount = 0;
+  summary.amountSummary.maxAmount = 1234567890123;
+  summary.amountSummary.duplicateExclusionApplied = true;
+  assert.equal(api.isHomeSummaryResponse(summary), true);
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /예상 수령액<\/p><p class="support-item__amount">0원/);
+  assert.match(support.innerHTML, /최대 수령액<\/p><p class="support-item__amount">1,234,567,890,123원/);
+  assert.match(support.innerHTML, /중복 수급 제외 규칙을 반영했어요/);
 });
 
 test('rejects malformed HOME-01 data instead of rendering it as a real dashboard', () => {
