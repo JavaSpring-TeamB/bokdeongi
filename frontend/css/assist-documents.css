@@ -1,5 +1,6 @@
 .assist-documents-page .assist-steps--icon { max-width: 760px; margin: var(--space-lg) auto var(--space-xl); }
-.assist-documents-page .assist-banner { background-color: var(--color-primary-light); background-image: url("../img/assist02_banner.png"); background-position: center; background-repeat: no-repeat; background-size: cover; }
+.assist-documents-page .assist-banner { background-color: var(--color-primary-light); background-image: linear-gradient(90deg, var(--color-primary-light) 45%, transparent 75%), url("../img/assist02_banner.png"); background-position: center, right center; background-repeat: no-repeat; background-size: 100% 100%, auto 100%; }
+@media (max-width: 767px) { .assist-documents-page .assist-banner { background-image: url("../img/assist02_banner.png"); } }
 .assist-documents-page .assist-steps--icon .assist-step.is-complete { color: var(--color-primary-text); }
 .assist-documents-page .assist-steps--icon .assist-step.is-complete .assist-step__icon { background: var(--color-primary); color: var(--color-on-primary); }
 

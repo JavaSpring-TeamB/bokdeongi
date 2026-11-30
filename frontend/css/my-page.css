@@ -6,7 +6,8 @@
 
 .my-page__banner {
     margin-top: var(--space-xl);
-    padding: 28px 32px;
+    min-height: var(--banner-standard-min-height);
+    padding: var(--banner-standard-padding-block) var(--banner-standard-padding-inline);
     border-radius: var(--radius-lg);
     background-color: var(--color-primary-light);
 }
@@ -15,21 +16,30 @@
 .my-page__banner > p { max-width: 60%; }
 
 .my-page[data-section="profile"] .my-page__banner {
-    background-image: url("../img/my-page_01.png");
-    background-position: center;
+    background-image: linear-gradient(90deg, var(--color-primary-light) 45%, transparent 75%), url("../img/my-page_01.png");
+    background-position: center, right center;
     background-repeat: no-repeat;
-    background-size: cover;
+    background-size: 100% 100%, auto 100%;
 }
 
-.my-page[data-section="bookmarks"] .my-page__banner { background-image: url("../img/my-page_02.png"); background-position: center; background-repeat: no-repeat; background-size: cover; }
-.my-page[data-section="guide"] .my-page__banner { background-image: url("../img/my-page_03.png"); background-position: center; background-repeat: no-repeat; background-size: cover; }
-.my-page[data-section="legal"] .my-page__banner { background-image: url("../img/my-page_04.png"); background-position: center; background-repeat: no-repeat; background-size: cover; }
+.my-page[data-section="bookmarks"] .my-page__banner { background-image: linear-gradient(90deg, var(--color-primary-light) 45%, transparent 75%), url("../img/my-page_02.png"); background-position: center, right center; background-repeat: no-repeat; background-size: 100% 100%, auto 100%; }
+.my-page[data-section="guide"] .my-page__banner { background-image: linear-gradient(90deg, var(--color-primary-light) 45%, transparent 75%), url("../img/my-page_03.png"); background-position: center, right center; background-repeat: no-repeat; background-size: 100% 100%, auto 100%; }
+.my-page[data-section="legal"] .my-page__banner { background-image: url("../img/my-page_04.png"); background-position: right center; background-repeat: no-repeat; background-size: cover; }
 
 .my-page__banner h1,
 .my-page__content h2,
 .my-page__section-title { margin: 0; }
 .my-page__banner h1 { font-size: var(--font-size-page-title); }
 .my-page__banner p { margin: var(--space-xs) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-description); }
+
+@media (max-width: 767px) {
+    .my-page__banner { min-height: 0; padding: var(--banner-mobile-padding-block) var(--banner-mobile-padding-inline) 150px; background-position: right bottom; background-size: auto 130px; }
+    .my-page__banner > :is(h1, p) { max-width: none; }
+    .my-page[data-section] .my-page__banner { background-position: right bottom; background-size: auto 130px; }
+    .my-page[data-section="profile"] .my-page__banner { background-image: url("../img/my-page_01.png"); }
+    .my-page[data-section="bookmarks"] .my-page__banner { background-image: url("../img/my-page_02.png"); }
+    .my-page[data-section="guide"] .my-page__banner { background-image: url("../img/my-page_03.png"); }
+}
 
 .my-page__layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); align-items: start; gap: var(--space-md); margin-top: var(--space-md); }
 .my-page__sidebar { padding: 10px; }
@@ -202,7 +212,7 @@
 }
 @media (max-width: 620px) {
     .my-page__main { padding-bottom: var(--space-xl); }
-    .my-page__banner { margin-top: var(--space-lg); padding: var(--space-lg); }
+    .my-page__banner { margin-top: var(--space-lg); }
     .my-page__content { padding: var(--space-lg); }
     .my-page__content-header { align-items: flex-start; flex-direction: column; }
     .my-page__favorites-controls { width: 100%; justify-content: space-between; }
