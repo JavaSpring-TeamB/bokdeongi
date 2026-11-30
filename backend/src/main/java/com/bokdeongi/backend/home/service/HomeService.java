@@ -40,15 +40,18 @@ public class HomeService {
     private final HomeQueryRepository homeQueryRepository;
     private final ProfileService profileService;
     private final RecommendService recommendService;
+    private final HomeAmountService homeAmountService;
 
     public HomeService(
             HomeQueryRepository homeQueryRepository,
             ProfileService profileService,
-            RecommendService recommendService
+            RecommendService recommendService,
+            HomeAmountService homeAmountService
     ) {
         this.homeQueryRepository = homeQueryRepository;
         this.profileService = profileService;
         this.recommendService = recommendService;
+        this.homeAmountService = homeAmountService;
     }
 
     /**
@@ -167,51 +170,31 @@ public class HomeService {
     }
 
     /**
-     * HOME-01 수령 가능 금액 요약 계산
+     * HOME-01 수령 가능 금액 요약
      *
-     * 해당(ELIGIBLE) 혜택의 annualAmount를 합산한다.
-     * 연간 환산 금액은 중복 제외 전 참고 금액으로 제공하며,
-     * 중복 불가 규칙 및 예상 수령액 계산 기준이 확정되기 전까지
-     * estimatedAmount와 maxAmount는 null로 반환한다.
+     * 기존 금액 산정 결과와 산정 가능한 현금성 혜택의
+     * 부분 합산 참고 금액을 함께 반환한다.
      */
     private HomeSummaryResponse.AmountSummary createAmountSummary(
             List<EligibleBenefitRow> benefits
     ) {
-        int unknownCount = 0;
-        long annualizedAmount = 0L;
-        boolean hasAnnualAmount = false;
 
-        for (EligibleBenefitRow benefit : benefits) {
+        HomeSummaryResponse.AmountSummary amountSummary =
+                homeAmountService.calculate(benefits);
 
-            Long annualAmount = benefit.annualAmount();
-
-            // 연간 환산 금액이 없는 혜택은 합계에서 제외한다.
-            if (annualAmount == null) {
-                unknownCount++;
-                continue;
-            }
-
-            // 음수 금액은 유효한 지원 금액으로 취급하지 않는다.
-            if (annualAmount < 0) {
-                unknownCount++;
-                continue;
-            }
-
-            // long 범위를 초과하는 합계는 계산 오류로 처리한다.
-            annualizedAmount = Math.addExact(
-                    annualizedAmount,
-                    annualAmount
-            );
-
-            hasAnnualAmount = true;
-        }
+        HomeAmountService.ReferenceAmount referenceAmount =
+                homeAmountService.calculateReferenceAmount(benefits);
 
         return new HomeSummaryResponse.AmountSummary(
-                null,
-                null,
-                hasAnnualAmount ? annualizedAmount : null,
-                unknownCount,
-                false
+                amountSummary.estimatedAmount(),
+                amountSummary.maxAmount(),
+                amountSummary.annualizedAmount(),
+                amountSummary.unknownAmountCount(),
+                amountSummary.duplicateExclusionApplied(),
+                referenceAmount.amount(),
+                referenceAmount.includedCount(),
+                referenceAmount.excludedCount(),
+                referenceAmount.duplicateExclusionApplied()
         );
     }
 

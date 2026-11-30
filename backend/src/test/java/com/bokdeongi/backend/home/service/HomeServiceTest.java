@@ -7,11 +7,11 @@ import com.bokdeongi.backend.home.repository.HomeQueryRepository;
 import com.bokdeongi.backend.home.repository.HomeQueryRepository.EligibilityCountRow;
 import com.bokdeongi.backend.profile.dto.response.ProfileResponse;
 import com.bokdeongi.backend.profile.service.ProfileService;
+import com.bokdeongi.backend.home.repository.HomeExclusionRepository;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -40,11 +40,24 @@ class HomeServiceTest {
     @Mock
     private RecommendService recommendService;
 
-    @InjectMocks
+    @Mock
+    private HomeExclusionRepository homeExclusionRepository;
+
     private HomeService homeService;
 
     @BeforeEach
     void setUp() {
+        homeService = new HomeService(
+                homeQueryRepository,
+                profileService,
+                recommendService,
+                new HomeAmountService(
+                        homeExclusionRepository,
+                        new HomeExclusionResolver(),
+                        new HomeAmountRuleResolver()
+                )
+        );
+
         when(homeQueryRepository.findApplications(USER_ID))
                 .thenReturn(List.of());
     }
