@@ -8,6 +8,7 @@ import com.bokdeongi.backend.home.repository.HomeQueryRepository.EligibilityCoun
 import com.bokdeongi.backend.profile.dto.response.ProfileResponse;
 import com.bokdeongi.backend.profile.service.ProfileService;
 import com.bokdeongi.backend.home.repository.HomeExclusionRepository;
+import com.bokdeongi.backend.home.repository.HomeQueryRepository.EligibleBenefitRow;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -91,6 +92,12 @@ class HomeServiceTest {
                 .findEligibleBenefits(USER_ID);
 
         verifyNoInteractions(recommendService);
+
+        assertThat(response.amountSummary().conditionalAmount())
+                .isNull();
+
+        assertThat(response.amountSummary().conditionalBenefitCount())
+                .isZero();
     }
 
     @Test
@@ -137,6 +144,12 @@ class HomeServiceTest {
 
         verify(homeQueryRepository)
                 .findEligibilityCounts(USER_ID);
+
+        assertThat(response.amountSummary().conditionalAmount())
+                .isNull();
+
+        assertThat(response.amountSummary().conditionalBenefitCount())
+                .isZero();
     }
 
     @Test
@@ -172,6 +185,17 @@ class HomeServiceTest {
                 .isNull();
 
         assertThat(response.closingSoon()).isEmpty();
+
+        assertThat(response.amountSummary().conditionalAmount())
+                .isNull();
+
+        assertThat(response.amountSummary().conditionalBenefitCount())
+                .isZero();
+
+        verify(homeQueryRepository, never())
+                .findEligibilityCounts(USER_ID);
+
+        verifyNoInteractions(homeExclusionRepository);
     }
 
     @Test
@@ -260,5 +284,228 @@ class HomeServiceTest {
         assertThat(response.eligibleCount()).isZero();
         assertThat(response.conditionalCount()).isZero();
         assertThat(response.ineligibleCount()).isZero();
+    }
+
+    @Test
+    void 우먼업_조건부_금액_90만원을_홈_응답에_반환한다() {
+
+        mockProfile(true);
+        mockRecommendation(false);
+
+        var benefit = verifiedBenefit(
+                1L,
+                "이용권",
+                300000L,
+                3,
+                false
+        );
+
+        when(homeQueryRepository.findEligibleBenefits(USER_ID))
+                .thenReturn(List.of(benefit));
+
+        when(homeQueryRepository.findEligibilityCounts(USER_ID))
+                .thenReturn(
+                        new EligibilityCountRow(
+                                100L, 20L, 30L, 50L
+                        )
+                );
+
+        HomeSummaryResponse response =
+                homeService.getSummary(USER_ID);
+
+        assertThat(response.profileCompleted()).isTrue();
+        assertThat(response.eligibilityUpdating()).isFalse();
+
+        assertThat(response.amountSummary().estimatedAmount())
+                .isNull();
+
+        assertThat(response.amountSummary().maxAmount())
+                .isNull();
+
+        assertThat(response.amountSummary().conditionalAmount())
+                .isEqualTo(900000L);
+
+        assertThat(response.amountSummary().conditionalBenefitCount())
+                .isEqualTo(1);
+
+        verify(homeQueryRepository)
+                .findEligibleBenefits(USER_ID);
+    }
+
+    @Test
+    void 지급_조건이_확인된_금액은_예상액으로_반환한다() {
+
+        mockProfile(true);
+        mockRecommendation(false);
+
+        var benefit = verifiedBenefit(
+                1L,
+                "현금",
+                100000L,
+                12,
+                true
+        );
+
+        when(homeQueryRepository.findEligibleBenefits(USER_ID))
+                .thenReturn(List.of(benefit));
+
+        when(homeQueryRepository.findEligibilityCounts(USER_ID))
+                .thenReturn(
+                        new EligibilityCountRow(
+                                100L, 20L, 30L, 50L
+                        )
+                );
+
+        HomeSummaryResponse response =
+                homeService.getSummary(USER_ID);
+
+        assertThat(response.amountSummary().estimatedAmount())
+                .isEqualTo(1200000L);
+
+        assertThat(response.amountSummary().maxAmount())
+                .isEqualTo(1200000L);
+
+        assertThat(response.amountSummary().calculableAmount())
+                .isEqualTo(1200000L);
+
+        assertThat(response.amountSummary().conditionalAmount())
+                .isNull();
+
+        assertThat(response.amountSummary().conditionalBenefitCount())
+                .isZero();
+    }
+
+    @Test
+    void 예상_수령액과_조건부_금액을_구분하여_반환한다() {
+
+        mockProfile(true);
+        mockRecommendation(false);
+
+        var confirmed = verifiedBenefit(
+                1L,
+                "현금",
+                100000L,
+                12,
+                true
+        );
+
+        var conditional = verifiedBenefit(
+                2L,
+                "이용권",
+                300000L,
+                3,
+                false
+        );
+
+        when(homeQueryRepository.findEligibleBenefits(USER_ID))
+                .thenReturn(List.of(
+                        confirmed,
+                        conditional
+                ));
+
+        when(homeQueryRepository.findEligibilityCounts(USER_ID))
+                .thenReturn(
+                        new EligibilityCountRow(
+                                100L, 20L, 30L, 50L
+                        )
+                );
+
+        HomeSummaryResponse response =
+                homeService.getSummary(USER_ID);
+
+        assertThat(response.amountSummary().estimatedAmount())
+                .isEqualTo(1200000L);
+
+        assertThat(response.amountSummary().maxAmount())
+                .isEqualTo(1200000L);
+
+        assertThat(response.amountSummary().calculableAmount())
+                .isEqualTo(1200000L);
+
+        assertThat(response.amountSummary().conditionalAmount())
+                .isEqualTo(900000L);
+
+        assertThat(response.amountSummary().conditionalBenefitCount())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void 동일한_조건부_혜택은_홈_응답에_한번만_합산한다() {
+
+        mockProfile(true);
+        mockRecommendation(false);
+
+        var benefit = verifiedBenefit(
+                1L,
+                "이용권",
+                300000L,
+                3,
+                false
+        );
+
+        when(homeQueryRepository.findEligibleBenefits(USER_ID))
+                .thenReturn(List.of(benefit, benefit));
+
+        when(homeQueryRepository.findEligibilityCounts(USER_ID))
+                .thenReturn(
+                        new EligibilityCountRow(
+                                100L, 20L, 30L, 50L
+                        )
+                );
+
+        HomeSummaryResponse response =
+                homeService.getSummary(USER_ID);
+
+        assertThat(response.amountSummary().conditionalAmount())
+                .isEqualTo(900000L);
+
+        assertThat(response.amountSummary().conditionalBenefitCount())
+                .isEqualTo(1);
+    }
+
+    /**
+     * 수동 검수 지급 규칙이 포함된 테스트용 혜택 생성
+     */
+    private EligibleBenefitRow verifiedBenefit(
+            Long id,
+            String supportType,
+            Long paymentAmount,
+            int annualPaymentCount,
+            boolean eligibilityCoversPaymentConditions
+    ) {
+
+        String amountDetail = """
+            {
+                "paymentType": "FIXED",
+                "verified": true,
+                "paymentAmount": %d,
+                "annualPaymentCount": %d,
+                "sourceQuote": "검수된 지원금 지급 근거",
+                "eligibilityCoversPaymentConditions": %b,
+                "source": "MANUAL",
+                "labeledOn": "2026-11-30"
+            }
+            """.formatted(
+                paymentAmount,
+                annualPaymentCount,
+                eligibilityCoversPaymentConditions
+        );
+
+        return new EligibleBenefitRow(
+                id,
+                "테스트 혜택 " + id,
+                null,
+                null,
+                null,
+                null,
+                "[]",
+                null,
+                null,
+                supportType,
+                amountDetail,
+                "DONE",
+                false,
+                null
+        );
     }
 }

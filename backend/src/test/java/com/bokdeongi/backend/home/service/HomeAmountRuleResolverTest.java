@@ -13,14 +13,17 @@ class HomeAmountRuleResolverTest {
             new HomeAmountRuleResolver();
 
     private static final String VALID_AMOUNT_DETAIL = """
-        {
-            "paymentType": "FIXED",
-            "paymentAmount": 100000,
-            "annualPaymentCount": 12,
-            "verified": true,
-            "sourceQuote": "매월 10만원 지급"
-        }
-        """;
+    {
+        "paymentType": "FIXED",
+        "paymentAmount": 100000,
+        "annualPaymentCount": 12,
+        "verified": true,
+        "sourceQuote": "매월 10만원 지급",
+        "eligibilityCoversPaymentConditions": true,
+        "source": "MANUAL",
+        "labeledOn": "2026-11-30"
+    }
+    """;
 
     private EligibleBenefitRow benefit(
             Long annualAmount,
@@ -249,21 +252,21 @@ class HomeAmountRuleResolverTest {
     }
 
     @Test
-    void 연간_환산_금액과_불일치하면_산정하지_않는다() {
+    void 연간_환산_금액과_불일치해도_수동_검수_금액을_사용한다() {
 
         assertThat(resolver.resolve(
                 benefit(100000L, VALID_AMOUNT_DETAIL),
                 true
-        )).isNull();
+        )).isEqualTo(1200000L);
     }
 
     @Test
-    void 연간_환산_금액이_없으면_산정하지_않는다() {
+    void 연간_환산_금액이_없어도_수동_검수_금액을_사용한다() {
 
         assertThat(resolver.resolve(
                 benefit(null, VALID_AMOUNT_DETAIL),
                 true
-        )).isNull();
+        )).isEqualTo(1200000L);
     }
 
     @Test
@@ -363,17 +366,17 @@ class HomeAmountRuleResolverTest {
     }
 
     @Test
-    void 현재_금액_근거와_일치하지_않으면_산정하지_않는다() {
+    void 자동_추출_근거와_달라도_수동_검수_금액을_사용한다() {
 
         String detail = VALID_AMOUNT_DETAIL.replace(
                 "매월 10만원 지급",
-                "매월 20만원 지급"
+                "10만원씩 12개월 지원"
         );
 
         assertThat(resolver.resolve(
                 benefit(1200000L, detail),
                 true
-        )).isNull();
+        )).isEqualTo(1200000L);
     }
 
     @Test
@@ -553,5 +556,244 @@ class HomeAmountRuleResolverTest {
                 false,
                 true
         )).isNull();
+    }
+
+    @Test
+    void 자동_추출_신뢰도가_낮아도_수동_검수_금액을_사용한다() {
+
+        var row = new EligibleBenefitRow(
+                1L,
+                "테스트 정액 지원금",
+                100000L,
+                100000L,
+                "MONTH",
+                null,
+                "[]",
+                new BigDecimal("0.10"),
+                "자동 추출 근거",
+                "현금",
+                VALID_AMOUNT_DETAIL,
+                "DONE",
+                false,
+                null
+        );
+
+        assertThat(resolver.resolve(row, true))
+                .isEqualTo(1200000L);
+    }
+
+    @Test
+    void 자동_추출_금액_정보가_없어도_수동_검수_금액을_사용한다() {
+
+        var row = new EligibleBenefitRow(
+                1L,
+                "테스트 정액 지원금",
+                null,
+                null,
+                null,
+                null,
+                "[]",
+                null,
+                null,
+                "현금",
+                VALID_AMOUNT_DETAIL,
+                "DONE",
+                false,
+                null
+        );
+
+        assertThat(resolver.resolve(row, true))
+                .isEqualTo(1200000L);
+    }
+
+    @Test
+    void 수동_검수_데이터가_아니면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"MANUAL\"",
+                "\"AUTO\""
+        );
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(
+                benefit(1200000L, detail)
+        )).isNull();
+    }
+
+    @Test
+    void 검수_출처가_없으면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"source\": \"MANUAL\",",
+                ""
+        );
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(
+                benefit(1200000L, detail)
+        )).isNull();
+    }
+
+    @Test
+    void 검수_날짜_형식이_잘못되면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "2026-11-30",
+                "invalid-date"
+        );
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(
+                benefit(1200000L, detail)
+        )).isNull();
+    }
+
+    @Test
+    void 검수_날짜가_비어있으면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"2026-11-30\"",
+                "\"\""
+        );
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(
+                benefit(1200000L, detail)
+        )).isNull();
+    }
+
+    @Test
+    void 검수_지급_금액이_0원이면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"paymentAmount\": 100000",
+                "\"paymentAmount\": 0"
+        );
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(
+                benefit(1200000L, detail)
+        )).isNull();
+    }
+
+    @Test
+    void 연간_지급_횟수가_366회를_초과하면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"annualPaymentCount\": 12",
+                "\"annualPaymentCount\": 367"
+        );
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(
+                benefit(1200000L, detail)
+        )).isNull();
+    }
+
+    @Test
+    void 검수_금액_계산이_long_범위를_초과하면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"paymentAmount\": 100000",
+                "\"paymentAmount\": " + Long.MAX_VALUE
+        );
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(
+                benefit(1200000L, detail)
+        )).isNull();
+    }
+
+    @Test
+    void 모든_지급_조건이_판정_규칙에_포함되면_true를_반환한다() {
+
+        assertThat(resolver.hasVerifiedPaymentConditions(
+                benefit(1200000L, VALID_AMOUNT_DETAIL)
+        )).isTrue();
+    }
+
+    @Test
+    void 추가_지급_조건이_있으면_예상_수령액에서_제외한다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"eligibilityCoversPaymentConditions\": true",
+                "\"eligibilityCoversPaymentConditions\": false"
+        );
+
+        var row = benefit(1200000L, detail);
+
+        assertThat(resolver.hasVerifiedPaymentConditions(row))
+                .isFalse();
+
+        assertThat(resolver.resolve(row, true))
+                .isNull();
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(row))
+                .isEqualTo(1200000L);
+    }
+
+    @Test
+    void 지급_조건이_모두_포함되면_조건부_금액에서_제외한다() {
+
+        assertThat(resolver.resolveConditionalAnnualAmount(
+                benefit(1200000L, VALID_AMOUNT_DETAIL)
+        )).isNull();
+    }
+
+    @Test
+    void 지급_조건_포함_여부가_누락되면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"eligibilityCoversPaymentConditions\": true,",
+                ""
+        );
+
+        var row = benefit(1200000L, detail);
+
+        assertThat(resolver.hasVerifiedPaymentConditions(row))
+                .isFalse();
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(row))
+                .isNull();
+
+        assertThat(resolver.resolveConditionalAnnualAmount(row))
+                .isNull();
+    }
+
+    @Test
+    void 지급_조건_포함_여부가_문자열이면_산정하지_않는다() {
+
+        String detail = VALID_AMOUNT_DETAIL.replace(
+                "\"eligibilityCoversPaymentConditions\": true",
+                "\"eligibilityCoversPaymentConditions\": \"true\""
+        );
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(
+                benefit(1200000L, detail)
+        )).isNull();
+    }
+
+    @Test
+    void 우먼업_검수_금액_90만원을_조건_확인_필요_금액으로_산정한다() {
+
+        String detail = """
+        {
+            "paymentType": "FIXED",
+            "verified": true,
+            "paymentAmount": 300000,
+            "annualPaymentCount": 3,
+            "sourceQuote": "구직지원금 월 30만원씩 3개월 지급",
+            "eligibilityCoversPaymentConditions": false,
+            "source": "MANUAL",
+            "labeledOn": "2026-02-25"
+        }
+        """;
+
+        var row = benefit(null, detail);
+
+        assertThat(resolver.resolveVerifiedAnnualAmount(row))
+                .isEqualTo(900000L);
+
+        assertThat(resolver.hasVerifiedPaymentConditions(row))
+                .isFalse();
+
+        assertThat(resolver.resolve(row, true))
+                .isNull();
+
+        assertThat(resolver.resolveConditionalAnnualAmount(row))
+                .isEqualTo(900000L);
     }
 }
