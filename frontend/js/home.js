@@ -207,8 +207,6 @@ function renderSupportSummary(data) {
   const maximum = amount.maxAmount === null ? '산정 준비 중' : formatCurrency(amount.maxAmount);
   const conditional = amount.conditionalAmount === null ? '' : `<div class="support-item support-item--conditional"><div class="support-item__conditional-heading"><p class="support-item__label">조건 확인 필요 금액</p><span class="support-item__count">${amount.conditionalBenefitCount.toLocaleString('ko-KR')}건</span></div><p class="support-item__amount">${formatCurrency(amount.conditionalAmount)}</p><p class="support-item__conditional-note">실제 지급 조건 및 중복 수급 여부 확인이 필요한 참고 금액입니다.</p></div>`;
   const notes = [];
-  if (amount.annualizedAmount === null) notes.push('연간 환산 참고 금액은 아직 확인할 수 없어요.');
-  else notes.push(`연간 환산 참고 금액 ${formatCurrency(amount.annualizedAmount)}`);
   if (amount.unknownAmountCount > 0) notes.push(`금액 정보 미확인 혜택 ${amount.unknownAmountCount}건`);
   if (amount.duplicateExclusionApplied) notes.push('중복 수급 제외 규칙을 반영했어요.');
   else notes.push('중복 수급 가능 여부는 혜택별로 확인해 주세요.');

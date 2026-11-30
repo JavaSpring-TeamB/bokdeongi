@@ -55,8 +55,12 @@
 .signup-check-button { flex: 0 0 auto; }
 .signup-password-field { position: relative; }
 .signup-password-field input { padding-right: 45px; }
-.signup-password-toggle { position: absolute; top: 4px; right: 4px; width: 34px; height: 34px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); }
+.signup-password-toggle { position: absolute; top: 50%; right: 4px; display: grid; width: 40px; height: 40px; place-items: center; transform: translateY(-50%); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); cursor: pointer; }
 .signup-password-toggle:hover { background: var(--color-primary-light); color: var(--color-primary-text); }
+.signup-password-toggle:focus-visible { outline: 2px solid var(--color-primary-text); outline-offset: 1px; }
+.signup-password-toggle__icon { width: 20px; height: 20px; pointer-events: none; }
+.signup-password-toggle__icon--eye, .signup-password-toggle[aria-pressed="true"] .signup-password-toggle__icon--off { display: none; }
+.signup-password-toggle[aria-pressed="true"] .signup-password-toggle__icon--eye { display: block; }
 .signup-form-help, .signup-form-message { min-height: 18px; margin: 3px 0 0; font-size: var(--font-size-caption); line-height: 1.45; }
 .signup-form-help { color: var(--color-text-secondary); }
 .signup-form-message { color: var(--color-danger-text); }
@@ -82,7 +86,7 @@
 #signup-account-form .signup-form-control__inline input { flex: 1 1 auto; min-width: 0; }
 #signup-account-form .signup-check-button { height: 46px; min-height: 46px; }
 #signup-account-form .signup-password-field input { padding-right: 52px; }
-#signup-account-form .signup-password-toggle { display: grid; width: 36px; height: 36px; place-items: center; top: 50%; right: 5px; transform: translateY(-50%); font-size: 1.1rem; line-height: 1; }
+#signup-account-form .signup-password-toggle { right: 5px; }
 #signup-account-form .signup-form-help, #signup-account-form .signup-form-message { min-height: 0; margin-top: var(--space-xs); }
 #signup-account-form .signup-form-message:empty { display: none; }
 #signup-account-form > .signup-account__submit { width: 100%; justify-self: stretch; }
@@ -91,3 +95,27 @@
 .signup-account__shell:has(> :is(.signup-consent, .signup-complete__card)) { grid-template-columns: minmax(0, 1fr); }
 .signup-account__shell:has(> :is(.signup-consent, .signup-complete__card)) > .signup-account__intro { display: none; }
 .signup-account__shell:has(> :is(.signup-consent, .signup-complete__card)) > :is(.signup-consent, .signup-complete__card) { width: min(100%, 720px); justify-self: center; }
+
+/* 회원가입 1~3단계의 공통 소개와 진행 표시 */
+.signup-account__shell { grid-template-columns: minmax(250px, 1fr) minmax(0, 2.8fr); min-height: 0; align-items: start; }
+.signup-account__intro { gap: 0; }
+.signup-account__lead { margin-bottom: var(--space-sm); line-height: 1.5; }
+.signup-account__character,
+.signup-account__shell:has(.signup-profile:not([hidden])) .signup-account__character { position: static; align-self: center; width: min(200px, 100%); height: auto; margin: 0 0 var(--space-md); }
+.signup-account__benefits,
+.signup-account__shell:has(.signup-profile:not([hidden])) .signup-account__benefits { gap: var(--space-xs); margin-top: 0; }
+.signup-account__benefit { padding: 10px 12px; }
+.signup-account__benefit-icon { background: var(--color-primary-light); }
+.signup-account__card { border-radius: var(--radius-lg); box-shadow: 0 8px 24px color-mix(in srgb, var(--color-text) 8%, transparent); }
+.signup-account__card .signup-steps { --signup-step-icon-size: 30px; --signup-step-icon-radius: 15px; margin-bottom: var(--space-lg); }
+.signup-account__card .signup-steps::before { background: linear-gradient(to right, var(--color-primary) 0 var(--signup-step-complete), var(--color-border) var(--signup-step-complete) 100%); }
+.signup-account__card .signup-steps .assist-step__icon { position: relative; z-index: 1; font-size: .875rem; }
+.signup-account__card .signup-steps .assist-step__label { overflow-wrap: normal; word-break: keep-all; }
+.signup-account__submit, .signup-consent__actions .bk-btn { border-radius: var(--radius-md); }
+.signup-account__shell:has(> .signup-consent) { grid-template-columns: minmax(250px, 1fr) minmax(0, 2.8fr); }
+.signup-account__shell:has(> .signup-consent) > .signup-account__intro { display: flex; }
+.signup-account__shell:has(> .signup-consent) > .signup-consent { width: 100%; }
+@media (max-width: 1024px) { .signup-account__shell, .signup-account__shell:has(> .signup-consent) { grid-template-columns: minmax(0, 1fr); } .signup-account__intro { align-items: center; text-align: center; } .signup-account__character { width: min(160px, 100%); } .signup-account__benefits { width: 100%; } }
+@media (max-width: 767px) { .signup-account__card .signup-steps { --signup-step-icon-size: 30px; --signup-step-icon-radius: 15px; } }
+@media (max-width: 600px) { .signup-account__intro { align-items: stretch; text-align: left; } .signup-account__character { width: min(110px, 100%); margin-bottom: var(--space-xs); } .signup-account__benefit { padding-block: 6px; } .signup-account__card .signup-steps .assist-step__label { font-size: .75rem; } }
+@media (max-width: 400px) { .signup-account__card .signup-steps { --signup-step-icon-size: 28px; --signup-step-icon-radius: 14px; } }

@@ -199,7 +199,6 @@
             input.type = visible ? 'password' : 'text';
             toggle.setAttribute('aria-pressed', String(!visible));
             toggle.setAttribute('aria-label', visible ? '비밀번호 표시' : '비밀번호 숨기기');
-            toggle.textContent = visible ? '◉' : '◌';
         });
         window.addEventListener('pagehide', resetAuthorization);
     }
