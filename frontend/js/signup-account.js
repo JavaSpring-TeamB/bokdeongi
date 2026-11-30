@@ -81,7 +81,7 @@ function setupAccount(){const form=$('#signup-account-form'),next=$('#signup-sub
  emailCheck?.addEventListener('click',()=>{void checkEmailAvailability();});
  const proceed=()=>{const value=account();if(!value){notice('#signup-form-message','필수 입력 항목과 입력 형식을 확인해 주세요.');return;}if(!hasAvailableEmail()){notice('#signup-form-message',emailAvailabilityBlockMessage());return;}notice('#signup-form-message','');signupState.account=value;showStep('consent');};
  next.addEventListener('click',proceed);form.addEventListener('submit',event=>{event.preventDefault();proceed();});
- form.querySelectorAll('[data-password-toggle]').forEach(button=>button.addEventListener('click',()=>{const input=$('#'+button.dataset.passwordToggle);if(!input)return;const visible=input.type==='text';input.type=visible?'password':'text';button.setAttribute('aria-pressed',String(!visible));button.setAttribute('aria-label',visible?'비밀번호 표시':'비밀번호 숨기기');button.textContent=visible?'◉':'◌';}));
+ form.querySelectorAll('[data-password-toggle]').forEach(button=>button.addEventListener('click',()=>{const input=$('#'+button.dataset.passwordToggle);if(!input)return;const visible=input.type==='text';input.type=visible?'password':'text';button.setAttribute('aria-pressed',String(!visible));button.setAttribute('aria-label',visible?'비밀번호 표시':'비밀번호 숨기기');}));
  document.querySelector('[data-signup-step="consent"] [data-signup-prev="account"]')?.addEventListener('click',()=>showStep('account'));
 }
 function consentInputs(){return [...document.querySelectorAll('[data-signup-step="consent"] [data-consent-type]')];}

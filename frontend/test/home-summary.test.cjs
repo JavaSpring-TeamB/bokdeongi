@@ -143,8 +143,9 @@ test('renders server amounts as null, zero, or formatted won without substitutin
   api.renderSupportSummary(summary);
   assert.match(support.innerHTML, /예상 수령액<\/p><p class="support-item__amount">산정 준비 중/);
   assert.match(support.innerHTML, /최대 수령액<\/p><p class="support-item__amount">산정 준비 중/);
-  assert.match(support.innerHTML, /연간 환산 참고 금액 1,200,000원/);
+  assert.doesNotMatch(support.innerHTML, /연간 환산 참고 금액|1,200,000원/);
   assert.match(support.innerHTML, /금액 정보 미확인 혜택 2건/);
+  assert.match(support.innerHTML, /금액 정보 미확인 혜택 2건 · 중복 수급 가능 여부는 혜택별로 확인해 주세요/);
   assert.doesNotMatch(support.innerHTML, /7,777,777/);
   assert.doesNotMatch(support.innerHTML, /support-item--conditional/);
 
@@ -156,6 +157,10 @@ test('renders server amounts as null, zero, or formatted won without substitutin
   assert.match(support.innerHTML, /예상 수령액<\/p><p class="support-item__amount">0원/);
   assert.match(support.innerHTML, /최대 수령액<\/p><p class="support-item__amount">1,234,567,890,123원/);
   assert.match(support.innerHTML, /중복 수급 제외 규칙을 반영했어요/);
+  summary.amountSummary.annualizedAmount = null;
+  api.renderSupportSummary(summary);
+  assert.doesNotMatch(support.innerHTML, /연간 환산 참고 금액|확인할 수 없어요/);
+  assert.match(support.innerHTML, /금액 정보 미확인 혜택 2건 · 중복 수급 제외 규칙을 반영했어요/);
 });
 
 test('renders conditional amount and count only when the amount is available, including zero', () => {
