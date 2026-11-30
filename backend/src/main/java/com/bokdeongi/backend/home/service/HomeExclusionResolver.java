@@ -3,6 +3,9 @@ package com.bokdeongi.backend.home.service;
 import com.bokdeongi.backend.home.repository.HomeExclusionRepository.ExclusionMemberRow;
 import com.bokdeongi.backend.home.repository.HomeQueryRepository.EligibleBenefitRow;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -12,25 +15,137 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * HOME-01 중복 수급 제한 처리
  *
  * 확인된 중복 수급 그룹의 최대 선택 가능 개수를 적용한다.
+ * 등록된 중복 제한과 공고 원문의 일치 여부를 검증한다.
  * 여러 그룹이 겹치는 복합 제한은 산정을 보류한다.
  */
 @Component
 public class HomeExclusionResolver {
 
+    private final ObjectMapper objectMapper =
+            new ObjectMapper();
+
+    /**
+     * 혜택의 중복 수급 제한이 등록된 그룹으로
+     * 모두 처리 가능한지 확인한다.
+     */
+    public boolean hasVerifiedExclusionRules(
+            EligibleBenefitRow benefit,
+            List<ExclusionMemberRow> exclusionMembers
+    ) {
+
+        if (benefit == null || exclusionMembers == null) {
+            return false;
+        }
+
+        String exclusions = benefit.exclusions();
+
+        // 중복 제한 데이터 자체가 없으면
+        // 제한 여부를 확인할 수 없는 상태로 처리
+        if (exclusions == null || exclusions.isBlank()) {
+            return false;
+        }
+
+        try {
+            JsonNode root = objectMapper.readTree(exclusions);
+
+            if (root == null || !root.isArray()) {
+                return false;
+            }
+
+            // 등록된 중복 제한 원문 수집
+            Set<String> registeredQuotes = new HashSet<>();
+
+            for (ExclusionMemberRow member : exclusionMembers) {
+
+                if (!benefit.benefitId()
+                        .equals(member.benefitId())) {
+                    continue;
+                }
+
+                if (member.groupId() == null
+                        || member.maxSelectCount() < 1
+                        || member.sourceQuote() == null
+                        || member.sourceQuote().isBlank()) {
+                    return false;
+                }
+
+                registeredQuotes.add(
+                        normalizeQuote(member.sourceQuote())
+                );
+            }
+
+            // 공고에 기록된 모든 중복 제한 검증
+            for (JsonNode exclusion : root) {
+
+                if (!exclusion.isObject()) {
+                    return false;
+                }
+
+                JsonNode quoteNode =
+                        exclusion.path("sourceQuote");
+
+                if (!quoteNode.isTextual()
+                        || quoteNode.asText().isBlank()) {
+                    return false;
+                }
+
+                String sourceQuote =
+                        normalizeQuote(quoteNode.asText());
+
+                if (!registeredQuotes.contains(sourceQuote)) {
+                    return false;
+                }
+            }
+
+            return true;
+
+        } catch (JacksonException e) {
+            return false;
+        }
+    }
+
+    /**
+     * 비교를 위한 공백 정규화
+     */
+    private String normalizeQuote(String quote) {
+        return quote.replaceAll("(?U)\\s+", " ").strip();
+    }
+
+    /**
+     * 등록된 중복 수급 그룹의 선택 제한을 적용한다.
+     */
     public ExclusionResult resolve(
             List<EligibleBenefitRow> benefits,
             List<ExclusionMemberRow> exclusionMembers
     ) {
 
-        // 동일한 혜택이 여러 번 합산되지 않도록 관리
+        return resolve(
+                benefits,
+                exclusionMembers,
+                EligibleBenefitRow::annualAmount
+        );
+    }
+
+    /**
+     * 산정 목적에 따른 금액을 기준으로
+     * 중복 수급 제한을 적용한다.
+     */
+    public ExclusionResult resolve(
+            List<EligibleBenefitRow> benefits,
+            List<ExclusionMemberRow> exclusionMembers,
+            Function<EligibleBenefitRow, Long> amountProvider
+    ) {
+
         Map<Long, EligibleBenefitRow> benefitMap =
                 new LinkedHashMap<>();
 
+        // 동일한 혜택의 중복 합산 방지
         for (EligibleBenefitRow benefit : benefits) {
             benefitMap.putIfAbsent(
                     benefit.benefitId(),
@@ -38,21 +153,21 @@ public class HomeExclusionResolver {
             );
         }
 
-        // 그룹별 중복 제한 정보
         Map<Long, Integer> groupLimits =
                 new HashMap<>();
 
         Map<Long, Set<Long>> groupMembers =
                 new HashMap<>();
 
+        // 그룹별 선택 제한 및 구성원 확인
         for (ExclusionMemberRow member : exclusionMembers) {
 
-            // 현재 사용자에게 해당하는 혜택만 처리
             if (!benefitMap.containsKey(member.benefitId())) {
                 continue;
             }
 
-            if (member.maxSelectCount() < 1) {
+            if (member.groupId() == null
+                    || member.maxSelectCount() < 1) {
                 return unresolved(benefitMap);
             }
 
@@ -86,6 +201,7 @@ public class HomeExclusionResolver {
             int maxSelectCount = groupLimits.get(groupId);
 
             if (entry.getValue().size() > maxSelectCount) {
+
                 restrictedGroups.put(
                         groupId,
                         entry.getValue()
@@ -93,8 +209,9 @@ public class HomeExclusionResolver {
             }
         }
 
-        // 여러 제한 그룹에 동시에 속하는 혜택 확인
-        Set<Long> restrictedBenefitIds = new HashSet<>();
+        // 복합 중복 그룹 확인
+        Set<Long> restrictedBenefitIds =
+                new HashSet<>();
 
         for (Set<Long> members : restrictedGroups.values()) {
 
@@ -106,9 +223,10 @@ public class HomeExclusionResolver {
             }
         }
 
-        // 중복 제외 대상 혜택 ID
-        Set<Long> excludedBenefitIds = new HashSet<>();
+        Set<Long> excludedBenefitIds =
+                new HashSet<>();
 
+        // 그룹별 최대 선택 가능 개수 적용
         for (var entry : restrictedGroups.entrySet()) {
 
             Long groupId = entry.getKey();
@@ -123,21 +241,20 @@ public class HomeExclusionResolver {
                 EligibleBenefitRow benefit =
                         benefitMap.get(benefitId);
 
-                // 금액이 불명확하면 최대 금액을 확정하지 않는다.
-                if (benefit.annualAmount() == null
-                        || benefit.annualAmount() < 0) {
+                Long amount = amountProvider.apply(benefit);
+
+                if (amount == null || amount < 0) {
                     return unresolved(benefitMap);
                 }
 
                 candidates.add(benefit);
             }
 
-            // 연간 환산 금액이 높은 순서로 정렬
+            // 연간 환산 금액 내림차순
+            // 동일 금액이면 혜택 ID 오름차순
             candidates.sort(
                     Comparator
-                            .comparing(
-                                    EligibleBenefitRow::annualAmount
-                            )
+                            .comparing(amountProvider)
                             .reversed()
                             .thenComparing(
                                     EligibleBenefitRow::benefitId

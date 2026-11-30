@@ -86,25 +86,27 @@ class HomeAmountServiceTest {
     }
 
     @Test
-    void 금액_신뢰도가_낮으면_최대_수령액을_확정하지_않는다() {
+    void 자동_추출_신뢰도가_낮아도_수동_검수_금액을_사용한다() {
 
         var result = service.calculate(List.of(
                 benefit(1L, 1000000L, "0.50", "현금", "[]")
         ));
 
         assertThat(result.annualizedAmount()).isEqualTo(1000000L);
-        assertThat(result.maxAmount()).isNull();
+        assertThat(result.maxAmount()).isEqualTo(1000000L);
+        assertThat(result.estimatedAmount()).isNull();
     }
 
     @Test
-    void 금액_신뢰도가_없으면_최대_수령액을_확정하지_않는다() {
+    void 자동_추출_신뢰도가_없어도_수동_검수_금액을_사용한다() {
 
         var result = service.calculate(List.of(
                 benefit(1L, 1000000L, null, "현금", "[]")
         ));
 
         assertThat(result.annualizedAmount()).isEqualTo(1000000L);
-        assertThat(result.maxAmount()).isNull();
+        assertThat(result.maxAmount()).isEqualTo(1000000L);
+        assertThat(result.estimatedAmount()).isNull();
     }
 
     @Test
@@ -188,14 +190,15 @@ class HomeAmountServiceTest {
     }
 
     @Test
-    void 지원_금액이_0이어도_유효한_금액으로_처리한다() {
+    void 자동_추출_금액이_0원이면_참고_금액만_유지한다() {
 
         var result = service.calculate(List.of(
                 benefit(1L, 0L, "0.80", "현금", "[]")
         ));
 
         assertThat(result.annualizedAmount()).isZero();
-        assertThat(result.maxAmount()).isZero();
+        assertThat(result.maxAmount()).isNull();
+        assertThat(result.estimatedAmount()).isNull();
         assertThat(result.unknownAmountCount()).isZero();
     }
 
@@ -310,7 +313,10 @@ class HomeAmountServiceTest {
     }
 
     /**
-     * 테스트용 혜택 데이터 생성
+     * 기존 테스트용 혜택 데이터 생성
+     *
+     * 기본적으로 지급 조건 추가 확인이 필요한
+     * 수동 검수 데이터를 생성한다.
      */
     private EligibleBenefitRow benefit(
             Long id,
@@ -320,17 +326,51 @@ class HomeAmountServiceTest {
             String exclusions
     ) {
 
-        String amountDetail = annualAmount == null
+        return verifiedBenefit(
+                id,
+                annualAmount,
+                confidence,
+                supportType,
+                exclusions,
+                annualAmount,
+                1,
+                false
+        );
+    }
+
+    /**
+     * 자동 추출 금액과 수동 검수 금액을
+     * 독립적으로 설정할 수 있는 테스트 데이터 생성
+     */
+    private EligibleBenefitRow verifiedBenefit(
+            Long id,
+            Long annualAmount,
+            String confidence,
+            String supportType,
+            String exclusions,
+            Long paymentAmount,
+            int annualPaymentCount,
+            boolean eligibilityCoversPaymentConditions
+    ) {
+
+        String amountDetail = paymentAmount == null
                 ? null
                 : """
-                {
-                    "paymentType": "FIXED",
-                    "paymentAmount": %d,
-                    "annualPaymentCount": 1,
-                    "verified": true,
-                    "sourceQuote": "연간 지원금 지급"
-                }
-                """.formatted(annualAmount);
+            {
+                "paymentType": "FIXED",
+                "paymentAmount": %d,
+                "annualPaymentCount": %d,
+                "verified": true,
+                "sourceQuote": "검수된 지원금 지급 근거",
+                "eligibilityCoversPaymentConditions": %b,
+                "source": "MANUAL",
+                "labeledOn": "2026-11-30"
+            }
+            """.formatted(
+                paymentAmount,
+                annualPaymentCount,
+                eligibilityCoversPaymentConditions
+        );
 
         return new EligibleBenefitRow(
                 id,
@@ -345,7 +385,7 @@ class HomeAmountServiceTest {
                         : new BigDecimal(confidence),
                 annualAmount == null
                         ? null
-                        : "연간 지원금 지급",
+                        : "자동 추출 지원금 근거",
                 supportType,
                 amountDetail,
                 "DONE",
@@ -387,16 +427,16 @@ class HomeAmountServiceTest {
     }
 
     @Test
-    void 신뢰도가_낮은_혜택만_참고_금액에서_제외한다() {
+    void 자동_추출_신뢰도가_낮아도_검수된_참고_금액에_포함한다() {
 
         var result = service.calculateReferenceAmount(List.of(
                 benefit(1L, 1000000L, "0.80", "현금", "[]"),
                 benefit(2L, 500000L, "0.50", "현금", "[]")
         ));
 
-        assertThat(result.amount()).isEqualTo(1000000L);
-        assertThat(result.includedCount()).isEqualTo(1);
-        assertThat(result.excludedCount()).isEqualTo(1);
+        assertThat(result.amount()).isEqualTo(1500000L);
+        assertThat(result.includedCount()).isEqualTo(2);
+        assertThat(result.excludedCount()).isZero();
     }
 
     @Test
@@ -505,7 +545,16 @@ class HomeAmountServiceTest {
 
         var result = service.calculateReferenceAmount(List.of(
                 benefit(1L, null, null, "현금", "[]"),
-                benefit(2L, 1000000L, "0.50", "현금", "[]")
+                verifiedBenefit(
+                        2L,
+                        1000000L,
+                        "0.50",
+                        "현금",
+                        "[]",
+                        null,
+                        1,
+                        false
+                )
         ));
 
         assertThat(result.amount()).isNull();
@@ -606,14 +655,17 @@ class HomeAmountServiceTest {
     void 자격_규칙이_PENDING이면_참고_금액에서_제외한다() {
 
         String amountDetail = """
-            {
-                "paymentType": "FIXED",
-                "paymentAmount": 70000,
-                "annualPaymentCount": 12,
-                "verified": true,
-                "sourceQuote": "매월 7만원 지급"
-            }
-            """;
+        {
+            "paymentType": "FIXED",
+            "paymentAmount": 70000,
+            "annualPaymentCount": 12,
+            "verified": true,
+            "sourceQuote": "매월 7만원 지급",
+            "eligibilityCoversPaymentConditions": true,
+            "source": "MANUAL",
+            "labeledOn": "2026-11-30"
+        }
+        """;
 
         var pendingBenefit = new EligibleBenefitRow(
                 1L,
@@ -650,5 +702,488 @@ class HomeAmountServiceTest {
 
         assertThat(result.maxAmount()).isEqualTo(1200000L);
         assertThat(result.estimatedAmount()).isNull();
+    }
+
+    @Test
+    void 중복_제한_정보가_null이면_최대_금액을_산정하지_않는다() {
+
+        var result = service.calculate(List.of(
+                benefit(
+                        1L,
+                        1000000L,
+                        "0.80",
+                        "현금",
+                        null
+                )
+        ));
+
+        assertThat(result.maxAmount()).isNull();
+        assertThat(result.estimatedAmount()).isNull();
+        assertThat(result.annualizedAmount())
+                .isEqualTo(1000000L);
+    }
+
+    @Test
+    void 중복_제한_JSON이_잘못되면_참고_금액에서_제외한다() {
+
+        var result = service.calculateReferenceAmount(List.of(
+                benefit(1L, 1000000L, "0.80", "현금", "[]"),
+                benefit(2L, 800000L, "0.80", "현금", "{invalid")
+        ));
+
+        assertThat(result.amount()).isEqualTo(1000000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 등록된_중복_제한과_원문이_일치하면_산정한다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L)
+        )).thenReturn(List.of(
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "중복 지원 불가",
+                        1,
+                        1L
+                )
+        ));
+
+        var result = service.calculate(List.of(
+                benefit(
+                        1L,
+                        1000000L,
+                        "0.80",
+                        "현금",
+                        "[{\"sourceQuote\":\"중복 지원 불가\"}]"
+                )
+        ));
+
+        assertThat(result.maxAmount()).isEqualTo(1000000L);
+        assertThat(result.estimatedAmount()).isNull();
+    }
+
+    @Test
+    void 중복_그룹에_등록되어도_원문이_다르면_산정하지_않는다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L)
+        )).thenReturn(List.of(
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "다른 중복 제한",
+                        1,
+                        1L
+                )
+        ));
+
+        var result = service.calculate(List.of(
+                benefit(
+                        1L,
+                        1000000L,
+                        "0.80",
+                        "현금",
+                        "[{\"sourceQuote\":\"중복 지원 불가\"}]"
+                )
+        ));
+
+        assertThat(result.maxAmount()).isNull();
+        assertThat(result.estimatedAmount()).isNull();
+    }
+
+    @Test
+    void 여러_중복_제한_중_일부만_등록되면_참고_금액에서_제외한다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L, 2L)
+        )).thenReturn(List.of(
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "중복 지원 불가",
+                        1,
+                        2L
+                )
+        ));
+
+        String exclusions = """
+            [
+                {"sourceQuote": "중복 지원 불가"},
+                {"sourceQuote": "유사 사업 중복 수혜 불가"}
+            ]
+            """;
+
+        var result = service.calculateReferenceAmount(List.of(
+                benefit(1L, 1000000L, "0.80", "현금", "[]"),
+                benefit(2L, 800000L, "0.80", "현금", exclusions)
+        ));
+
+        assertThat(result.amount()).isEqualTo(1000000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 중복_제한_검증에_실패한_혜택과_연결된_그룹도_제외한다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L, 2L, 3L)
+        )).thenReturn(List.of(
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "중복 지원 불가",
+                        1,
+                        1L
+                ),
+                new ExclusionMemberRow(
+                        1L,
+                        "테스트 중복 그룹",
+                        "중복 지원 불가",
+                        1,
+                        2L
+                )
+        ));
+
+        var result = service.calculateReferenceAmount(List.of(
+                benefit(
+                        1L,
+                        1000000L,
+                        "0.80",
+                        "현금",
+                        "[{\"sourceQuote\":\"미등록 중복 제한\"}]"
+                ),
+                benefit(
+                        2L,
+                        800000L,
+                        "0.80",
+                        "현금",
+                        "[{\"sourceQuote\":\"중복 지원 불가\"}]"
+                ),
+                benefit(3L, 500000L, "0.80", "현금", "[]")
+        ));
+
+        assertThat(result.amount()).isEqualTo(500000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isEqualTo(2);
+    }
+
+    @Test
+    void 최대_금액은_자동_추출_금액이_아닌_수동_검수_금액을_사용한다() {
+
+        var row = verifiedBenefit(
+                1L,
+                5000000L,
+                "0.10",
+                "현금",
+                "[]",
+                300000L,
+                3,
+                false
+        );
+
+        var result = service.calculate(List.of(row));
+
+        assertThat(result.maxAmount()).isEqualTo(900000L);
+        assertThat(result.annualizedAmount()).isEqualTo(5000000L);
+        assertThat(result.estimatedAmount()).isNull();
+    }
+
+    @Test
+    void 자동_추출_금액이_없어도_검수_금액을_산정한다() {
+
+        var row = verifiedBenefit(
+                1L,
+                null,
+                null,
+                "현금",
+                "[]",
+                300000L,
+                3,
+                false
+        );
+
+        var result = service.calculate(List.of(row));
+
+        assertThat(result.maxAmount()).isEqualTo(900000L);
+        assertThat(result.annualizedAmount()).isNull();
+        assertThat(result.unknownAmountCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 부분_합산_참고_금액도_수동_검수_금액을_사용한다() {
+
+        var row = verifiedBenefit(
+                1L,
+                10000000L,
+                "0.10",
+                "현금",
+                "[]",
+                300000L,
+                3,
+                false
+        );
+
+        var result = service.calculateReferenceAmount(List.of(row));
+
+        assertThat(result.amount()).isEqualTo(900000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isZero();
+    }
+
+    @Test
+    void 모든_지급_조건이_확인되면_예상_수령액을_산정한다() {
+
+        var row = verifiedBenefit(
+                1L,
+                5000000L,
+                "0.80",
+                "현금",
+                "[]",
+                300000L,
+                3,
+                true
+        );
+
+        var result = service.calculate(List.of(row));
+
+        assertThat(result.estimatedAmount()).isEqualTo(900000L);
+        assertThat(result.maxAmount()).isEqualTo(900000L);
+    }
+
+    @Test
+    void 지급_조건_미확인_혜택이_있으면_전체_예상액을_보류한다() {
+
+        var confirmed = verifiedBenefit(
+                1L,
+                1000000L,
+                "0.80",
+                "현금",
+                "[]",
+                1000000L,
+                1,
+                true
+        );
+
+        var conditional = verifiedBenefit(
+                2L,
+                900000L,
+                "0.80",
+                "현금",
+                "[]",
+                300000L,
+                3,
+                false
+        );
+
+        var result = service.calculate(List.of(
+                confirmed,
+                conditional
+        ));
+
+        assertThat(result.estimatedAmount()).isNull();
+        assertThat(result.maxAmount()).isEqualTo(1900000L);
+    }
+
+    @Test
+    void 중복_수급_혜택은_자동_추출액이_아닌_검수액으로_선택한다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L, 2L)
+        )).thenReturn(List.of(
+                member(1L, 1L, 1),
+                member(1L, 2L, 1)
+        ));
+
+        var first = verifiedBenefit(
+                1L,
+                5000000L,
+                "0.80",
+                "현금",
+                "[]",
+                300000L,
+                1,
+                true
+        );
+
+        var second = verifiedBenefit(
+                2L,
+                100000L,
+                "0.80",
+                "현금",
+                "[]",
+                900000L,
+                1,
+                true
+        );
+
+        var result = service.calculate(List.of(first, second));
+
+        assertThat(result.maxAmount()).isEqualTo(900000L);
+        assertThat(result.estimatedAmount()).isEqualTo(900000L);
+        assertThat(result.annualizedAmount()).isEqualTo(5100000L);
+        assertThat(result.duplicateExclusionApplied()).isTrue();
+    }
+
+    @Test
+    void 참고_금액의_중복_수급_혜택도_검수액으로_선택한다() {
+
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L, 2L)
+        )).thenReturn(List.of(
+                member(1L, 1L, 1),
+                member(1L, 2L, 1)
+        ));
+
+        var first = verifiedBenefit(
+                1L,
+                5000000L,
+                "0.80",
+                "현금",
+                "[]",
+                300000L,
+                1,
+                false
+        );
+
+        var second = verifiedBenefit(
+                2L,
+                100000L,
+                "0.80",
+                "현금",
+                "[]",
+                900000L,
+                1,
+                false
+        );
+
+        var result = service.calculateReferenceAmount(
+                List.of(first, second)
+        );
+
+        assertThat(result.amount()).isEqualTo(900000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isEqualTo(1);
+        assertThat(result.duplicateExclusionApplied()).isTrue();
+    }
+
+    @Test
+    void 우먼업_지원_가치_90만원을_조건부_참고_금액으로_산정한다() {
+
+        var row = verifiedBenefit(
+                1L,
+                null,
+                null,
+                "이용권",
+                "[{\"sourceQuote\":\"유사 사업 중복 참여 불가\"}]",
+                300000L,
+                3,
+                false
+        );
+
+        var result = service.calculateConditionalAmount(List.of(row));
+
+        assertThat(result.amount()).isEqualTo(900000L);
+        assertThat(result.benefitCount()).isEqualTo(1);
+
+        verifyNoInteractions(homeExclusionRepository);
+    }
+
+    @Test
+    void 지급_조건이_확인된_혜택은_조건부_금액에서_제외한다() {
+
+        var row = verifiedBenefit(
+                1L,
+                900000L,
+                "0.80",
+                "현금",
+                "[]",
+                300000L,
+                3,
+                true
+        );
+
+        var result = service.calculateConditionalAmount(List.of(row));
+
+        assertThat(result.amount()).isNull();
+        assertThat(result.benefitCount()).isZero();
+    }
+
+    @Test
+    void 검수_데이터가_없는_혜택은_조건부_금액에서_제외한다() {
+
+        var row = verifiedBenefit(
+                1L,
+                900000L,
+                "0.80",
+                "현금",
+                "[]",
+                null,
+                1,
+                false
+        );
+
+        var result = service.calculateConditionalAmount(List.of(row));
+
+        assertThat(result.amount()).isNull();
+        assertThat(result.benefitCount()).isZero();
+    }
+
+    @Test
+    void 동일한_혜택의_조건부_금액은_한번만_합산한다() {
+
+        var row = verifiedBenefit(
+                1L,
+                900000L,
+                "0.80",
+                "현금",
+                "[]",
+                300000L,
+                3,
+                false
+        );
+
+        var result = service.calculateConditionalAmount(
+                List.of(row, row)
+        );
+
+        assertThat(result.amount()).isEqualTo(900000L);
+        assertThat(result.benefitCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 조건부_금액_합산이_long_범위를_초과하면_산정을_보류한다() {
+
+        var first = verifiedBenefit(
+                1L,
+                null,
+                null,
+                "현금",
+                "[]",
+                Long.MAX_VALUE,
+                1,
+                false
+        );
+
+        var second = verifiedBenefit(
+                2L,
+                null,
+                null,
+                "현금",
+                "[]",
+                100000L,
+                1,
+                false
+        );
+
+        var result = service.calculateConditionalAmount(
+                List.of(first, second)
+        );
+
+        assertThat(result.amount()).isNull();
+        assertThat(result.benefitCount()).isZero();
     }
 }

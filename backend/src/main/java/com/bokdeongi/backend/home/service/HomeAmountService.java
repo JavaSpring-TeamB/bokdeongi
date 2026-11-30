@@ -70,12 +70,9 @@ public class HomeAmountService {
                         .toList();
 
         if (cashBenefits.isEmpty()) {
-            return new HomeSummaryResponse.AmountSummary(
-                    null,
-                    null,
+            return unavailableSummary(
                     calculatedAnnualizedAmount,
-                    unknownCount,
-                    false
+                    unknownCount
             );
         }
 
@@ -87,12 +84,9 @@ public class HomeAmountService {
                                 !hasVerifiedAnnualAmount(benefit));
 
         if (hasUnverifiedCashBenefit) {
-            return new HomeSummaryResponse.AmountSummary(
-                    null,
-                    null,
+            return unavailableSummary(
                     calculatedAnnualizedAmount,
-                    unknownCount,
-                    false
+                    unknownCount
             );
         }
 
@@ -105,45 +99,36 @@ public class HomeAmountService {
                         benefitIds
                 );
 
-        Set<Long> registeredBenefitIds = new HashSet<>();
-
-        for (ExclusionMemberRow member : exclusionMembers) {
-            registeredBenefitIds.add(member.benefitId());
-        }
-
-        // 등록되지 않은 중복 수급 제한 확인
-        boolean hasUnregisteredExclusion =
+        // 모든 중복 수급 제한이 검증되었는지 확인
+        boolean hasUnverifiedExclusion =
                 cashBenefits.stream()
                         .anyMatch(benefit ->
-                                hasExclusionRule(benefit)
-                                        && !registeredBenefitIds.contains(
-                                        benefit.benefitId()
-                                )
+                                !homeExclusionResolver
+                                        .hasVerifiedExclusionRules(
+                                                benefit,
+                                                exclusionMembers
+                                        )
                         );
 
-        if (hasUnregisteredExclusion) {
-            return new HomeSummaryResponse.AmountSummary(
-                    null,
-                    null,
+        if (hasUnverifiedExclusion) {
+            return unavailableSummary(
                     calculatedAnnualizedAmount,
-                    unknownCount,
-                    false
+                    unknownCount
             );
         }
 
+        // 중복 수급 제한 적용
         HomeExclusionResolver.ExclusionResult exclusionResult =
                 homeExclusionResolver.resolve(
                         cashBenefits,
-                        exclusionMembers
+                        exclusionMembers,
+                        homeAmountRuleResolver::resolveVerifiedAnnualAmount
                 );
 
         if (exclusionResult.unresolved()) {
-            return new HomeSummaryResponse.AmountSummary(
-                    null,
-                    null,
+            return unavailableSummary(
                     calculatedAnnualizedAmount,
-                    unknownCount,
-                    false
+                    unknownCount
             );
         }
 
@@ -155,22 +140,21 @@ public class HomeAmountService {
 
                 maxAmount = Math.addExact(
                         maxAmount,
-                        benefit.annualAmount()
+                        homeAmountRuleResolver
+                                .resolveVerifiedAnnualAmount(benefit)
                 );
             }
 
         } catch (ArithmeticException e) {
-            return new HomeSummaryResponse.AmountSummary(
-                    null,
-                    null,
+            return unavailableSummary(
                     calculatedAnnualizedAmount,
-                    unknownCount,
-                    false
+                    unknownCount
             );
         }
 
         Long estimatedAmount = calculateEstimatedAmount(
-                exclusionResult.selectedBenefits()
+                cashBenefits,
+                exclusionMembers
         );
 
         return new HomeSummaryResponse.AmountSummary(
@@ -197,12 +181,7 @@ public class HomeAmountService {
                         .toList();
 
         if (cashBenefits.isEmpty()) {
-            return new ReferenceAmount(
-                    null,
-                    0,
-                    0,
-                    false
-            );
+            return unavailableReferenceAmount(0);
         }
 
         List<Long> benefitIds = cashBenefits.stream()
@@ -248,15 +227,17 @@ public class HomeAmountService {
                             Set.of()
                     );
 
-            // 검증되지 않은 지급 금액은 합산에서 제외
+            // 검증되지 않은 지급 금액 제외
             if (!hasVerifiedAnnualAmount(benefit)) {
                 excludedBenefitIds.add(benefit.benefitId());
                 continue;
             }
 
-            // 등록되지 않은 중복 수급 제한 제외
-            if (hasExclusionRule(benefit)
-                    && groupIds.isEmpty()) {
+            // 중복 제한 원문 및 등록된 규칙 검증
+            if (!homeExclusionResolver.hasVerifiedExclusionRules(
+                    benefit,
+                    exclusionMembers
+            )) {
 
                 excludedBenefitIds.add(benefit.benefitId());
                 continue;
@@ -268,7 +249,7 @@ public class HomeAmountService {
             }
         }
 
-        // 산정 불가 혜택과 연결된 중복 그룹도 함께 제외
+        // 산정 불가 혜택과 연결된 그룹도 함께 제외
         boolean changed;
 
         do {
@@ -304,26 +285,22 @@ public class HomeAmountService {
         }
 
         if (calculableBenefits.isEmpty()) {
-            return new ReferenceAmount(
-                    null,
-                    0,
-                    cashBenefits.size(),
-                    false
+            return unavailableReferenceAmount(
+                    cashBenefits.size()
             );
         }
 
+        // 검증된 혜택의 중복 수급 제한 적용
         HomeExclusionResolver.ExclusionResult exclusionResult =
                 homeExclusionResolver.resolve(
                         calculableBenefits,
-                        exclusionMembers
+                        exclusionMembers,
+                        homeAmountRuleResolver::resolveVerifiedAnnualAmount
                 );
 
         if (exclusionResult.unresolved()) {
-            return new ReferenceAmount(
-                    null,
-                    0,
-                    cashBenefits.size(),
-                    false
+            return unavailableReferenceAmount(
+                    cashBenefits.size()
             );
         }
 
@@ -335,16 +312,14 @@ public class HomeAmountService {
 
                 amount = Math.addExact(
                         amount,
-                        benefit.annualAmount()
+                        homeAmountRuleResolver
+                                .resolveVerifiedAnnualAmount(benefit)
                 );
             }
 
         } catch (ArithmeticException e) {
-            return new ReferenceAmount(
-                    null,
-                    0,
-                    cashBenefits.size(),
-                    false
+            return unavailableReferenceAmount(
+                    cashBenefits.size()
             );
         }
 
@@ -359,6 +334,86 @@ public class HomeAmountService {
                 includedCount,
                 excludedCount,
                 exclusionResult.duplicateExclusionApplied()
+        );
+    }
+
+    /**
+     * 지급 금액은 검수되었으나 실제 지급 조건을
+     * 추가로 확인해야 하는 혜택의 참고 금액을 계산한다.
+     *
+     * 실제 수령 가능 금액이나 중복 수급 가능 금액을
+     * 보장하지 않는다.
+     */
+    public ConditionalAmount calculateConditionalAmount(
+            List<EligibleBenefitRow> benefits
+    ) {
+
+        List<EligibleBenefitRow> distinctBenefits =
+                distinctBenefits(benefits);
+
+        long conditionalAmount = 0L;
+        int conditionalBenefitCount = 0;
+
+        try {
+
+            for (EligibleBenefitRow benefit : distinctBenefits) {
+
+                Long amount = homeAmountRuleResolver
+                        .resolveConditionalAnnualAmount(benefit);
+
+                if (amount == null || amount <= 0) {
+                    continue;
+                }
+
+                conditionalAmount = Math.addExact(
+                        conditionalAmount,
+                        amount
+                );
+
+                conditionalBenefitCount++;
+            }
+
+        } catch (ArithmeticException e) {
+            return new ConditionalAmount(null, 0);
+        }
+
+        return new ConditionalAmount(
+                conditionalBenefitCount > 0
+                        ? conditionalAmount
+                        : null,
+                conditionalBenefitCount
+        );
+    }
+
+    /**
+     * 예상 및 최대 수령액 산정이 불가능한 경우
+     */
+    private HomeSummaryResponse.AmountSummary unavailableSummary(
+            Long annualizedAmount,
+            int unknownCount
+    ) {
+
+        return new HomeSummaryResponse.AmountSummary(
+                null,
+                null,
+                annualizedAmount,
+                unknownCount,
+                false
+        );
+    }
+
+    /**
+     * 참고 금액 산정이 불가능한 경우
+     */
+    private ReferenceAmount unavailableReferenceAmount(
+            int excludedCount
+    ) {
+
+        return new ReferenceAmount(
+                null,
+                0,
+                excludedCount,
+                false
         );
     }
 
@@ -416,37 +471,23 @@ public class HomeAmountService {
     }
 
     /**
-     * 중복 수급 제한 기록 확인
-     */
-    private boolean hasExclusionRule(
-            EligibleBenefitRow benefit
-    ) {
-
-        String exclusions = benefit.exclusions();
-
-        if (exclusions == null || exclusions.isBlank()) {
-            return false;
-        }
-
-        String normalized =
-                exclusions.replaceAll("\\s+", "");
-
-        return !normalized.equals("[]")
-                && !normalized.equals("null");
-    }
-
-    /**
-     * 사용자별 예상 수령액 계산
+     * 사용자별 예상 수령액을 독립적으로 계산한다.
+     *
+     * 최대 수령액 기준으로 선택된 혜택과 관계없이
+     * 사용자별 예상 지급액을 기준으로 중복 제한을 적용한다.
      */
     private Long calculateEstimatedAmount(
-            List<EligibleBenefitRow> benefits
+            List<EligibleBenefitRow> benefits,
+            List<ExclusionMemberRow> exclusionMembers
     ) {
 
         if (benefits.isEmpty()) {
             return null;
         }
 
-        long estimatedAmount = 0L;
+        // 혜택별 예상 지급액 저장
+        Map<Long, Long> estimatedAmounts =
+                new LinkedHashMap<>();
 
         for (EligibleBenefitRow benefit : benefits) {
 
@@ -455,34 +496,66 @@ public class HomeAmountService {
                     hasVerifiedPaymentConditions(benefit)
             );
 
-            if (amount == null) {
+            // 개인별 지급액을 확인할 수 없으면 산정 보류
+            if (amount == null || amount < 0) {
                 return null;
             }
 
-            try {
+            estimatedAmounts.put(
+                    benefit.benefitId(),
+                    amount
+            );
+        }
+
+        // 예상 지급액 기준으로 중복 수급 제한 적용
+        HomeExclusionResolver.ExclusionResult exclusionResult =
+                homeExclusionResolver.resolve(
+                        benefits,
+                        exclusionMembers,
+                        benefit -> estimatedAmounts.get(
+                                benefit.benefitId()
+                        )
+                );
+
+        if (exclusionResult.unresolved()) {
+            return null;
+        }
+
+        long estimatedAmount = 0L;
+
+        try {
+            for (EligibleBenefitRow benefit :
+                    exclusionResult.selectedBenefits()) {
+
+                Long amount = estimatedAmounts.get(
+                        benefit.benefitId()
+                );
+
                 estimatedAmount = Math.addExact(
                         estimatedAmount,
                         amount
                 );
-
-            } catch (ArithmeticException e) {
-                return null;
             }
+
+        } catch (ArithmeticException e) {
+            return null;
         }
 
         return estimatedAmount;
     }
 
     /**
-     * 개인별 실제 지급 조건 확인
+     * 기존 자격 판정 규칙이 실제 지급 조건을
+     * 모두 포함하는지 확인한다.
      *
-     * 현재 사용자 프로필과 자격 판정 정보만으로
-     * 모든 지급 조건을 검증할 수 없으므로 산정을 보류한다.
+     * 최신 ELIGIBLE 혜택을 대상으로 사용한다.
      */
     private boolean hasVerifiedPaymentConditions(
             EligibleBenefitRow benefit
     ) {
-        return false;
+
+        return homeAmountRuleResolver
+                .hasVerifiedPaymentConditions(benefit);
     }
 
     /**
@@ -493,6 +566,15 @@ public class HomeAmountService {
             int includedCount,
             int excludedCount,
             boolean duplicateExclusionApplied
+    ) {
+    }
+
+    /**
+     * 지급 조건 추가 확인이 필요한 혜택의 참고 금액
+     */
+    public record ConditionalAmount(
+            Long amount,
+            int benefitCount
     ) {
     }
 }

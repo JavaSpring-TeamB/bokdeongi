@@ -173,7 +173,8 @@ public class HomeService {
      * HOME-01 수령 가능 금액 요약
      *
      * 기존 금액 산정 결과와 산정 가능한 현금성 혜택의
-     * 부분 합산 참고 금액을 함께 반환한다.
+     * 부분 합산 참고 금액 및 지급 조건 추가 확인이
+     * 필요한 혜택의 참고 금액을 함께 반환한다.
      */
     private HomeSummaryResponse.AmountSummary createAmountSummary(
             List<EligibleBenefitRow> benefits
@@ -185,6 +186,9 @@ public class HomeService {
         HomeAmountService.ReferenceAmount referenceAmount =
                 homeAmountService.calculateReferenceAmount(benefits);
 
+        HomeAmountService.ConditionalAmount conditionalAmount =
+                homeAmountService.calculateConditionalAmount(benefits);
+
         return new HomeSummaryResponse.AmountSummary(
                 amountSummary.estimatedAmount(),
                 amountSummary.maxAmount(),
@@ -194,7 +198,9 @@ public class HomeService {
                 referenceAmount.amount(),
                 referenceAmount.includedCount(),
                 referenceAmount.excludedCount(),
-                referenceAmount.duplicateExclusionApplied()
+                referenceAmount.duplicateExclusionApplied(),
+                conditionalAmount.amount(),
+                conditionalAmount.benefitCount()
         );
     }
 

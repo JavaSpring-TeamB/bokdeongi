@@ -40,6 +40,12 @@ public record HomeSummaryResponse(
      * calculableBenefitCount: 참고 금액 합산에 포함된 혜택 건수
      * excludedBenefitCount: 합산에서 제외된 현금성 혜택 건수
      * referenceDuplicateExclusionApplied: 참고 금액 중복 제외 여부
+     *
+     * conditionalAmount: 지급 조건 추가 확인이 필요한 검수 금액의 참고 합계
+     * conditionalBenefitCount: 지급 조건 추가 확인이 필요한 혜택 건수
+     *
+     * conditionalAmount는 중복 수급 제한이 반영되지 않은 참고 금액이며,
+     * 실제 수령 가능 금액을 보장하지 않는다.
      */
     public record AmountSummary(
             Long estimatedAmount,
@@ -50,11 +56,13 @@ public record HomeSummaryResponse(
             Long calculableAmount,
             int calculableBenefitCount,
             int excludedBenefitCount,
-            boolean referenceDuplicateExclusionApplied
+            boolean referenceDuplicateExclusionApplied,
+            Long conditionalAmount,
+            int conditionalBenefitCount
     ) {
 
         /**
-         * 기존 생성자 호환 유지
+         * 기존 5개 필드 생성자 호환 유지
          */
         public AmountSummary(
                 Long estimatedAmount,
@@ -72,7 +80,38 @@ public record HomeSummaryResponse(
                     null,
                     0,
                     0,
-                    false
+                    false,
+                    null,
+                    0
+            );
+        }
+
+        /**
+         * 기존 9개 필드 생성자 호환 유지
+         */
+        public AmountSummary(
+                Long estimatedAmount,
+                Long maxAmount,
+                Long annualizedAmount,
+                int unknownAmountCount,
+                boolean duplicateExclusionApplied,
+                Long calculableAmount,
+                int calculableBenefitCount,
+                int excludedBenefitCount,
+                boolean referenceDuplicateExclusionApplied
+        ) {
+            this(
+                    estimatedAmount,
+                    maxAmount,
+                    annualizedAmount,
+                    unknownAmountCount,
+                    duplicateExclusionApplied,
+                    calculableAmount,
+                    calculableBenefitCount,
+                    excludedBenefitCount,
+                    referenceDuplicateExclusionApplied,
+                    null,
+                    0
             );
         }
     }
