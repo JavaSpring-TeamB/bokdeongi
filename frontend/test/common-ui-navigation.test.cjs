@@ -28,7 +28,7 @@ test('navigation collapses at its measured boundary and resets the open menu on 
   let linkWidth = 100;
   let toolsWidth = 200;
   const links = Array.from({ length: 6 }, () => ({ getBoundingClientRect: () => ({ width: linkWidth }) }));
-  let availableWidth = 988;
+  let availableWidth = 888;
   let visibleLinks = 5;
   const button = {
     classList: classes(),
@@ -71,9 +71,9 @@ test('navigation collapses at its measured boundary and resets the open menu on 
     getComputedStyle: (element) => ({ columnGap: element === nav ? '14px' : '16px' })
   });
 
-  // Equal side columns require 988px: 2 × 200 side width + 500 links + 56 menu gaps + 32 header gaps.
+  // Use the actual brand and tools widths: 100 + 200 + 500 + 56 menu gaps + 32 header gaps.
   assert.equal(header.classList.contains('is-nav-collapsed'), false);
-  availableWidth = 987;
+  availableWidth = 887;
   events.resize();
   assert.equal(header.classList.contains('is-nav-compact'), true);
   assert.equal(header.classList.contains('is-nav-collapsed'), true);
@@ -82,7 +82,7 @@ test('navigation collapses at its measured boundary and resets the open menu on 
   assert.equal(nav.classList.contains('is-open'), true);
   assert.equal(buttonAttributes['aria-expanded'], 'true');
 
-  availableWidth = 988;
+  availableWidth = 888;
   events.resize();
   assert.equal(header.classList.contains('is-nav-collapsed'), false);
   assert.equal(nav.classList.contains('is-open'), false);
@@ -93,7 +93,7 @@ test('navigation collapses at its measured boundary and resets the open menu on 
   assert.equal(header.classList.contains('has-account-nav'), true);
   assert.equal(header.classList.contains('is-nav-collapsed'), true);
 
-  availableWidth = 1280;
+  availableWidth = 1050;
   toolsWidth = 300;
   events.resize();
   assert.equal(header.classList.contains('is-nav-collapsed'), true);
@@ -106,9 +106,26 @@ test('navigation collapses at its measured boundary and resets the open menu on 
   linkWidth = 80;
   events.resize();
   assert.equal(header.classList.contains('is-nav-collapsed'), false);
+
+  // A larger text scale still keeps all six links visible while their measured total fits.
+  linkWidth = 120;
+  availableWidth = 1200;
+  events.resize();
+  assert.equal(header.classList.contains('is-nav-collapsed'), false);
+  availableWidth = 1121;
+  events.resize();
+  assert.equal(header.classList.contains('is-nav-collapsed'), true);
 });
 
-test('desktop menu occupies the centered grid column', () => {
-  assert.match(css, /grid-template-columns: minmax\(0, 1fr\) max-content minmax\(0, 1fr\)/);
-  assert.match(css, /\.site-nav \{[^}]*justify-self: center/);
+test('desktop navigation uses available space and the collapsed menu stays beside its button', () => {
+  assert.match(css, /\.site-header__inner \{[^}]*display: flex/);
+  assert.match(css, /\.site-nav \{[^}]*margin-inline: auto/);
+  assert.match(css, /\.site-header\.is-nav-collapsed \.menu-toggle \{[^}]*order: 3/);
+  assert.match(css, /\.site-header\.is-nav-collapsed \.site-nav \{[^}]*right: 0; width: min\(320px/);
+});
+
+test('menu font stays 1.3 times the previous 100% authenticated size before and after layout', () => {
+  assert.match(css, /\.site-nav__link \{[^}]*font-size: calc\(1\.3rem \* var\(--header-font-compensation\)\)/);
+  assert.doesNotMatch(css, /\.site-header:is\(\.has-account-nav, \.is-nav-compact\) \.site-nav__link/);
+  assert.equal(Number((16 * .9 * 1.3 * .9230769231 * 1.3).toFixed(3)), 22.464);
 });

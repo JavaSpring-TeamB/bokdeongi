@@ -91,6 +91,22 @@ function choose(inputs, name, value) {
   for (const input of group) input.checked = input.value === value;
 }
 
+test('household type appears with required Step 2 fields, before housing, and not in additional information', () => {
+  const hooks = createHooks();
+  hooks.applyProfileResponse(profile());
+  const { markup, inputs } = renderedForm(hooks);
+  const household = markup.match(/<section class="my-page__profile-accordion" data-profile-accordion="household">([\s\S]*?)<\/section>/)?.[1];
+  const additional = markup.match(/<section class="my-page__profile-accordion" data-profile-accordion="additional">([\s\S]*?)<\/section>/)?.[1];
+
+  assert.ok(household);
+  assert.ok(additional);
+  assert.ok(household.indexOf('가구원 수') < household.indexOf('data-exclusive-group="householdTypes"'));
+  assert.ok(household.indexOf('data-exclusive-group="householdTypes"') < household.indexOf('주거 형태'));
+  assert.match(household, /<legend>가구 유형 <em aria-hidden="true">\*<\/em><\/legend>/);
+  assert.doesNotMatch(additional, /가구 유형|data-exclusive-group="householdTypes"/);
+  assert.ok(inputs.some((input) => input.name === 'householdTypes' && input.value === 'JA0404' && input.checked));
+});
+
 test('starts with neutral profile state and shows loading instead of example user data', () => {
   const hooks = createHooks();
   const markup = hooks.renderProfile();
