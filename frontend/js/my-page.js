@@ -197,7 +197,7 @@ function applyProfileResponse(profile) {
         housingType: displayValue(profile.housingType, ''),
         hasHouse: profile.hasHouse === null || profile.hasHouse === undefined ? '' : String(profile.hasHouse),
         incomeInputType: displayValue(profile.incomeInputType, ''),
-        incomeAmount: '',
+        incomeAmount: profile.incomeAmount === null || profile.incomeAmount === undefined ? '' : String(profile.incomeAmount).replace(/\B(?=(\d{3})+(?!\d))/g, ','),
         incomeBaseYear: profile.incomeBaseYear === null || profile.incomeBaseYear === undefined ? '' : String(profile.incomeBaseYear),
         medianIncomePct: profile.medianIncomePct === null || profile.medianIncomePct === undefined ? '' : String(profile.medianIncomePct),
         maritalStatus: displayValue(profile.maritalStatus, ''),
@@ -1327,6 +1327,8 @@ function changedProfileSteps(draft) {
     const current = profileResponse;
     if (!current) return { step1: true, step2: true, step3: true };
 
+    const incomeChanged = profileIncomeChanged(draft);
+
     const step1 = draft.birthDate !== String(current.birthDate || '')
         || draft.gender !== String(current.gender || '')
         || draft.regionCode !== String(current.regionCode || '');
@@ -1335,14 +1337,27 @@ function changedProfileSteps(draft) {
         || draft.housingType !== String(current.housingType || '')
         || (draft.hasHouse === 'true') !== current.hasHouse
         || !sameProfileCodes(draft.householdTypeCodes, current.householdTypeCodes)
-        || draft.incomeAmountText !== ''
-        || draft.medianIncomePctText !== String(current.medianIncomePct ?? '');
+        || incomeChanged;
     const step3 = draft.maritalStatus !== String(current.maritalStatus || '')
         || draft.childrenCount !== Number(current.childrenCount)
         || draft.youngestChildBirthYear !== (current.youngestChildBirthYear ?? null)
         || draft.welfareStatus !== String(current.welfareStatus || '')
         || !sameProfileCodes(draft.statusCodes, current.statusCodes);
     return { step1, step2, step3 };
+}
+
+function profileIncomeChanged(draft) {
+    const current = profileResponse;
+    if (!current || draft.incomeInputType !== String(current.incomeInputType || '')) return true;
+    if (['ANNUAL', 'MONTHLY'].includes(draft.incomeInputType)) {
+        if (draft.incomeAmountText === '') return current.incomeAmount !== null && current.incomeAmount !== undefined;
+        return Number(draft.incomeAmountText) !== Number(current.incomeAmount);
+    }
+    if (draft.incomeInputType === 'BRACKET') {
+        if (draft.medianIncomePctText === '') return current.medianIncomePct !== null && current.medianIncomePct !== undefined;
+        return Number(draft.medianIncomePctText) !== Number(current.medianIncomePct);
+    }
+    return false;
 }
 
 function validateProfileDraft(form, draft, changes) {
@@ -1375,14 +1390,14 @@ function validateProfileDraft(form, draft, changes) {
             focusProfileError(form, 'income', 'incomeInputType', '소득 입력 방식을 선택해 주세요.');
             return false;
         }
-        if (['ANNUAL', 'MONTHLY'].includes(draft.incomeInputType)) {
+        if (profileIncomeChanged(draft) && ['ANNUAL', 'MONTHLY'].includes(draft.incomeInputType)) {
             const incomeAmount = Number(draft.incomeAmountText);
             if (!draft.incomeAmountText || !Number.isSafeInteger(incomeAmount) || incomeAmount <= 0) {
                 focusProfileError(form, 'income', 'incomeAmount', '소득 금액은 0원보다 큰 값으로 다시 입력해 주세요.');
                 return false;
             }
         }
-        if (draft.incomeInputType === 'BRACKET') {
+        if (profileIncomeChanged(draft) && draft.incomeInputType === 'BRACKET') {
             const medianIncomePct = Number(draft.medianIncomePctText);
             if (!draft.medianIncomePctText || !Number.isFinite(medianIncomePct) || medianIncomePct < 0 || medianIncomePct > 9999.9) {
                 focusProfileError(form, 'income', 'medianIncomePct', '중위소득 비율을 0~9999.9 사이로 입력해 주세요.');
@@ -1429,13 +1444,15 @@ function profileStepRequests(draft, changes) {
     }
     if (changes.step2) {
         const amountType = ['ANNUAL', 'MONTHLY'].includes(draft.incomeInputType);
+        const incomeChanged = profileIncomeChanged(draft);
         requests.push({
             step: 2,
             body: {
                 householdSize: draft.householdSize,
                 incomeInputType: draft.incomeInputType,
-                incomeAmount: amountType ? Number(draft.incomeAmountText) : null,
-                medianIncomePct: draft.incomeInputType === 'BRACKET' ? Number(draft.medianIncomePctText) : null,
+                incomeAmount: incomeChanged && amountType ? Number(draft.incomeAmountText) : null,
+                medianIncomePct: incomeChanged && draft.incomeInputType === 'BRACKET' ? Number(draft.medianIncomePctText) : null,
+                incomeChanged,
                 housingType: draft.housingType,
                 noHouse: draft.hasHouse === 'false',
                 householdTypeCodes: uniqueProfileCodes(draft.householdTypeCodes)

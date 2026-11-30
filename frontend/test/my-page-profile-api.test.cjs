@@ -35,6 +35,7 @@ function profile(overrides = {}) {
     sigunguName: '종로구',
     householdSize: 1,
     incomeInputType: 'MONTHLY',
+    incomeAmount: 2000000,
     medianIncomePct: 50,
     housingType: 'MONTHLY',
     hasHouse: false,
@@ -64,7 +65,8 @@ function renderedForm(hooks, values = {}) {
   const submit = { disabled: false, textContent: '저장' };
   const fields = {
     birthDate: '2000-01-01', gender: 'F', regionCode: '11110', sido: '서울특별시',
-    householdSize: '1', incomeInputType: 'UNKNOWN', incomeAmount: '', medianIncomePct: '',
+    householdSize: '1', incomeInputType: hooks.profileEditorState.incomeInputType,
+    incomeAmount: hooks.profileEditorState.incomeAmount, medianIncomePct: hooks.profileEditorState.medianIncomePct,
     housingType: 'MONTHLY', hasHouse: 'false', maritalStatus: 'SINGLE', childrenCount: '0',
     youngestYear: '', welfareStatus: 'NONE', ...values
   };
@@ -350,7 +352,7 @@ function draft(overrides = {}) {
     sigunguName: '종로구',
     householdSize: 1,
     incomeInputType: 'MONTHLY',
-    incomeAmountText: '',
+    incomeAmountText: '2000000',
     medianIncomePctText: '50',
     housingType: 'MONTHLY',
     hasHouse: 'false',
@@ -382,17 +384,17 @@ test('builds only the changed Step 1 request with the current DTO field names', 
   }]);
 });
 
-test('maps hasHouse to the inverse noHouse field and omits server-managed income fields', () => {
+test('maps hasHouse to the inverse noHouse field and sends changed income', () => {
   const hooks = createHooks();
   hooks.applyProfileResponse(profile());
-  const changedDraft = draft({ housingType: 'JEONSE', incomeAmountText: '2000000' });
+  const changedDraft = draft({ housingType: 'JEONSE', incomeAmountText: '3000000' });
   const requests = hooks.profileStepRequests(changedDraft, hooks.changedProfileSteps(changedDraft));
 
   assert.deepEqual(JSON.parse(JSON.stringify(requests)), [{
     step: 2,
     body: {
-      householdSize: 1, incomeInputType: 'MONTHLY', incomeAmount: 2000000,
-      medianIncomePct: null, housingType: 'JEONSE', noHouse: true,
+      householdSize: 1, incomeInputType: 'MONTHLY', incomeAmount: 3000000,
+      medianIncomePct: null, incomeChanged: true, housingType: 'JEONSE', noHouse: true,
       householdTypeCodes: ['JA0404']
     }
   }]);
@@ -413,7 +415,7 @@ test('uses BRACKET medianIncomePct and deduplicates status codes before Step 3 s
       step: 2,
       body: {
         householdSize: 1, incomeInputType: 'BRACKET', incomeAmount: null,
-        medianIncomePct: 78, housingType: 'MONTHLY', noHouse: true,
+        medianIncomePct: 78, incomeChanged: true, housingType: 'MONTHLY', noHouse: true,
         householdTypeCodes: ['JA0404']
       }
     },
@@ -439,6 +441,82 @@ test('formats income amount without sending separators to the DTO request', () =
 
   assert.equal(input.value, '2,500,000');
   assert.equal(input.selectionStart, 9);
+});
+
+test('restores annual income and preserves it when only household information changes', () => {
+  const hooks = createHooks();
+  hooks.applyProfileResponse(profile({ incomeInputType: 'ANNUAL', incomeAmount: 30000000, medianIncomePct: 75 }));
+  const { markup, form } = renderedForm(hooks);
+  assert.match(markup, /name="incomeAmount"[^>]*value="30,000,000"/);
+
+  const unchangedIncome = hooks.buildProfileDraft(form);
+  assert.equal(unchangedIncome.incomeAmountText, '30000000');
+  assert.equal(hooks.changedProfileSteps(unchangedIncome).step2, false);
+
+  form.elements.householdSize.value = '2';
+  const householdDraft = hooks.buildProfileDraft(form);
+  const request = hooks.profileStepRequests(householdDraft, hooks.changedProfileSteps(householdDraft))[0];
+  assert.equal(request.body.householdSize, 2);
+  assert.equal(request.body.incomeInputType, 'ANNUAL');
+  assert.equal(request.body.incomeChanged, false);
+  assert.equal(request.body.incomeAmount, null);
+  assert.equal(request.body.medianIncomePct, null);
+});
+
+test('saves changed annual income, reloads server-calculated percentage, and restores the new amount', async () => {
+  const hooks = createHooks();
+  hooks.stubUi([]);
+  let stored = profile({ incomeInputType: 'ANNUAL', incomeAmount: 30000000, medianIncomePct: 75 });
+  hooks.applyProfileResponse(stored);
+  const { form } = renderedForm(hooks);
+  form.elements.incomeAmount.value = '60,000,000';
+  const calls = [];
+  hooks.window.BokdeongiAuth = {
+    getAuthenticationState: () => 'authenticated',
+    getCsrfToken: async () => ({ headerName: 'X-XSRF-TOKEN', token: 'test' }),
+    authenticatedFetch: async (url, options) => {
+      calls.push(url);
+      if (url.endsWith('/step2')) {
+        const body = JSON.parse(options.body);
+        assert.equal(body.incomeChanged, true);
+        assert.equal(body.incomeAmount, 60000000);
+        stored = { ...stored, incomeAmount: body.incomeAmount, medianIncomePct: 150 };
+      }
+      return apiResponse(200, stored);
+    }
+  };
+
+  await hooks.saveProfile(form);
+  assert.deepEqual(calls, ['/api/me/profile/step2', '/api/me/profile']);
+  assert.equal(hooks.profileEditorState.incomeAmount, '60,000,000');
+  assert.equal(hooks.profileEditorState.medianIncomePct, '150');
+  assert.match(renderedForm(hooks).markup, /name="incomeAmount"[^>]*value="60,000,000"/);
+});
+
+test('income type changes send only the matching income field', () => {
+  const hooks = createHooks();
+  hooks.applyProfileResponse(profile());
+  for (const [type, amount, percentage] of [
+    ['ANNUAL', '30000000', ''], ['BRACKET', '', '80'], ['UNKNOWN', '', '']
+  ]) {
+    const changedDraft = draft({ incomeInputType: type, incomeAmountText: amount, medianIncomePctText: percentage });
+    const [request] = hooks.profileStepRequests(changedDraft, hooks.changedProfileSteps(changedDraft));
+    assert.equal(request.body.incomeChanged, true);
+    assert.equal(request.body.incomeAmount, amount ? Number(amount) : null);
+    assert.equal(request.body.medianIncomePct, percentage ? Number(percentage) : null);
+  }
+});
+
+test('clearing a restored income amount is rejected without overwriting the saved amount', async () => {
+  const hooks = createHooks();
+  hooks.applyProfileResponse(profile({ incomeInputType: 'ANNUAL', incomeAmount: 30000000 }));
+  const { form, error } = renderedForm(hooks);
+  form.elements.incomeAmount.value = '';
+  assert.equal(hooks.changedProfileSteps(hooks.buildProfileDraft(form)).step2, true);
+
+  await hooks.saveProfile(form);
+  assert.match(error.textContent, /소득 금액/);
+  assert.equal(hooks.profileResponse.incomeAmount, 30000000);
 });
 
 test('reissues a profile PUT once with a fresh CSRF token after a 403 response', async () => {
