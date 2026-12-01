@@ -226,7 +226,9 @@ public class SecurityConfig {
 
         // 프론트엔드 주소 허용
         configuration.setAllowedOrigins(
-                List.of("http://localhost:63342")
+                List.of("http://localhost:63342",
+                        "http://localhost:8090",
+                        "http://113.198.238.115:8090")
         );
 
         // 허용할 HTTP 메서드

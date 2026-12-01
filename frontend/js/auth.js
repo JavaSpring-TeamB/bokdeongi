@@ -90,6 +90,7 @@
         const name = document.createElement('span');
         name.className = 'auth-links__user';
         name.textContent = accountName ? accountName + ' 님' : '내 계정';
+        name.title = name.textContent;
         account.append(name, createLogoutButton());
         container.append(account);
         if (headerMessage) {
