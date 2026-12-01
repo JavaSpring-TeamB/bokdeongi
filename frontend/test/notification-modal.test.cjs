@@ -15,15 +15,15 @@ class Node {
   focus() { this.focused = true; }
   walk() { return this.children.flatMap((child) => [child, ...child.walk()]); }
 }
-const notification = (type, id = type) => ({ id, type, title: '<b>혜택</b>', dDay: type === 'DEADLINE_SOON' ? 3 : 33,
+const notification = (type, id = type) => ({ id, type, title: '<b>혜택</b>', dDay: type === 'CLOSING_SOON' ? 3 : 33,
   receivedAt: '2026-12-01T09:00:00+09:00', eligibilityStatus: 'ELIGIBLE' });
 const entry = { userId: 'user-a', loginSessionId: 'session-a', batchId: 'batch-a',
   loginJustCompleted: true, lastCheckedAt: '2026-11-30T00:00:00+09:00' };
 function harness({ items = [], status = 'authenticated', provider = true, ready = true, profileCompleted = true,
-  eligibilityUpdating = false, hasMore = false, error = null, otherModal = false } = {}) {
+  eligibilityUpdating = false, hasMore = false, error = null, otherModal = false, popup = null } = {}) {
   const dialog = new Node(); const title = new Node(); const description = new Node(); const summary = new Node();
   const events = {}; const storage = new Map(); const opener = new Node();
-  const state = { items, initialized: true, loading: false, error, hasMore, nextCursor: null, unreadCount: items.length };
+  const state = { items, popup, initialized: true, loading: false, error, hasMore, nextCursor: null, unreadCount: items.length };
   let subscriber; let openCalls = 0; let loadCalls = 0;
   const store = { getState: () => state, hasProvider: () => provider, subscribe: (fn) => { subscriber = fn; },
     setProvider() {}, async load() { loadCalls++; subscriber(); } };
@@ -45,8 +45,8 @@ function harness({ items = [], status = 'authenticated', provider = true, ready 
 test('summarizes new, deadline, and mixed batches using the shared store', () => {
   for (const [types, expectedCards, heading] of [
     [['NEW_ELIGIBLE'], 1, '새로운 맞춤 혜택이 있어요!'],
-    [['DEADLINE_SOON'], 1, '마감이 가까운 혜택이 있어요!'],
-    [['NEW_ELIGIBLE', 'DEADLINE_SOON'], 2, '새로운 맞춤 혜택이 있어요!']
+    [['CLOSING_SOON'], 1, '마감이 가까운 혜택이 있어요!'],
+    [['NEW_ELIGIBLE', 'CLOSING_SOON'], 2, '새로운 맞춤 혜택이 있어요!']
   ]) {
     const h = harness({ items: types.map(notification) });
     assert.equal(h.api.setEntryContext(entry), true);
@@ -95,4 +95,15 @@ test('temporary authentication checking closes without repeating the same batch'
   assert.equal(h.dialog.open, false);
   h.events['bokdeongi:auth-state-change']({ detail: { status: 'authenticated' } });
   assert.equal(h.dialog.open, false);
+});
+test('server popup counts can exceed the capped list without inventing representatives', () => {
+  const h = harness({ items: [], popup: { newEligibleCount: 34, closingSoonCount: 2 } });
+  assert.equal(h.api.setEntryContext({ userId: 'u', loginSessionId: 's', batchId: 'b', loginJustCompleted: true }), true);
+  assert.equal(h.dialog.open, true);
+  assert.equal(h.summary.children.length, 2);
+  assert.equal(h.summary.walk().filter((item) => item.textContent === '34건').length, 1);
+  assert.equal(h.summary.walk().filter((item) => item.textContent === '<b>혜택</b>').length, 0);
+  const empty = harness({ items: [], popup: { newEligibleCount: 0, closingSoonCount: 0 } });
+  empty.api.setEntryContext({ userId: 'u', loginSessionId: 's', batchId: 'b', loginJustCompleted: true });
+  assert.equal(empty.dialog.open, false);
 });

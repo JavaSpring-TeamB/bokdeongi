@@ -73,28 +73,33 @@
     list.replaceChildren(block);
   }
   function timeLabel(value) {
+    if (value === null) return '';
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('ko-KR', {
-      timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
-    }).format(date);
+    if (Number.isNaN(date.getTime())) return '';
+    const minutes = Math.floor((Date.now() - date.getTime()) / 60000);
+    if (minutes >= 0 && minutes < 1) return '방금 전';
+    if (minutes >= 1 && minutes < 60) return `${minutes}분 전`;
+    if (minutes >= 60 && minutes < 1440) return `${Math.floor(minutes / 60)}시간 전`;
+    if (minutes >= 1440 && minutes < 10080) return `${Math.floor(minutes / 1440)}일 전`;
+    return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' }).format(date);
   }
   function itemNode(item) {
-    const row = element('button', `notification-item notification-item--${item.type.toLowerCase()}${item.readAt ? '' : ' is-unread'}`);
+    const row = element('button', `notification-item notification-item--${item.type.toLowerCase()}${item.read ? '' : ' is-unread'}`);
     row.type = 'button';
     row.dataset.notificationId = item.id;
     row.disabled = busy && activeId === item.id;
-    row.setAttribute('aria-label', `${item.readAt ? '읽음' : '읽지 않음'}, ${item.type === 'DEADLINE_SOON' ? '마감 임박' : '신규 맞춤 혜택'}, ${item.title}`);
-    const icon = element('span', 'notification-item__icon', item.type === 'DEADLINE_SOON' ? '⌛' : '✦');
+    row.setAttribute('aria-label', `${item.read ? '읽음' : '읽지 않음'}, ${item.type === 'CLOSING_SOON' ? '마감 임박' : '신규 맞춤 혜택'}, ${item.title}`);
+    const icon = element('span', 'notification-item__icon', item.type === 'CLOSING_SOON' ? '⌛' : '✦');
     icon.setAttribute('aria-hidden', 'true');
     const body = element('span', 'notification-item__body');
     const top = element('span', 'notification-item__top');
-    top.append(element('span', 'notification-item__type', item.type === 'DEADLINE_SOON' ? '마감 임박' : '신규 맞춤 혜택'));
-    if (!item.readAt) top.append(element('span', 'notification-item__unread', '읽지 않음'));
+    top.append(element('span', 'notification-item__type', item.type === 'CLOSING_SOON' ? '마감 임박' : '신규 맞춤 혜택'));
+    if (!item.read) top.append(element('span', 'notification-item__unread', '읽지 않음'));
     body.append(top, element('strong', 'notification-item__title', item.title));
     if (item.message) body.append(element('span', 'notification-item__message', item.message));
     const meta = element('span', 'notification-item__meta');
-    meta.append(element('time', '', timeLabel(item.receivedAt)));
-    if (item.dDay !== null) meta.append(element('span', 'notification-item__day', `D${item.dDay >= 0 ? '-' + item.dDay : '+' + Math.abs(item.dDay)}`));
+    if (item.receivedAt !== null) meta.append(element('time', '', timeLabel(item.receivedAt)));
+    if (item.dDay !== null) meta.append(element('span', 'notification-item__day', item.dDay === 0 ? 'D-Day' : `D-${item.dDay}`));
     body.append(meta);
     row.append(icon, body);
     return row;
@@ -119,7 +124,7 @@
     if (state.loading && !state.initialized) return status('알림을 불러오는 중이에요.');
     if (state.error && !state.items.length) return status('알림을 불러오지 못했어요.', '잠시 후 다시 시도해 주세요.', true);
     if (!state.items.length && state.initialized) return status('아직 받은 알림이 없어요.', '새로운 맞춤 혜택이 생기면 알려드릴게요.');
-    const shown = filter === 'unread' ? state.items.filter((item) => !item.readAt) : state.items;
+    const shown = filter === 'unread' ? state.items.filter((item) => !item.read) : state.items;
     if (!shown.length) return status('읽지 않은 알림이 없어요.', '전체 탭에서 지난 알림을 확인할 수 있어요.');
     list.replaceChildren(...shown.map(itemNode));
     if (state.hasMore && state.nextCursor) {
@@ -138,7 +143,7 @@
     const item = store.getState().items.find((entry) => entry.id === id);
     if (!item) return;
     busy = true; activeId = id; render();
-    const success = item.readAt ? true : await store.markRead(id);
+    const success = item.read ? true : await store.markRead(id);
     busy = false; activeId = null; render();
     if (!success) { notice('알림을 읽음 처리하지 못했어요. 다시 눌러 시도해 주세요.'); return; }
     const target = destinationFor(item);
@@ -198,6 +203,8 @@
     panel.append(heading, filters, list, footer, live); document.body.append(panel);
     store.subscribe(render);
     if (window.BokdeongiNotificationMock?.allowed()) store.setProvider(window.BokdeongiNotificationMock.createMockProvider());
+    else if (window.BokdeongiNotificationApi && window.BokdeongiAuth)
+      store.setProvider(window.BokdeongiNotificationApi.createProvider(window.BokdeongiAuth, store));
     authChanged(window.BokdeongiAuth?.getAuthenticationState() || 'checking');
     window.dispatchEvent(new Event('resize'));
   }
