@@ -19,14 +19,12 @@
   };
   const validIdentity = (value) => typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
   function setEntryContext(value) {
-    if (!value || ![value.userId, value.loginSessionId, value.batchId].every(validIdentity)
-      || value.loginJustCompleted !== true
-      || (value.lastCheckedAt != null && (typeof value.lastCheckedAt !== 'string' || !Number.isFinite(Date.parse(value.lastCheckedAt))))) {
+    if (!value || ![value.userId, value.loginSessionId].every(validIdentity)
+      || value.loginJustCompleted !== true) {
       entry = null;
       return false;
     }
-    entry = { userId: value.userId, loginSessionId: value.loginSessionId,
-      batchId: value.batchId, lastCheckedAt: value.lastCheckedAt == null ? null : Date.parse(value.lastCheckedAt) };
+    entry = { userId: value.userId, loginSessionId: value.loginSessionId };
     tryShow();
     return true;
   }
@@ -36,7 +34,7 @@
     tryShow();
   }
   function storageKey() {
-    return 'bokdeongi-notification-modal:' + JSON.stringify([entry.userId, entry.loginSessionId, entry.batchId]);
+    return 'bokdeongi-notification-modal:' + JSON.stringify([entry.userId, entry.loginSessionId]);
   }
   function wasShown(key) {
     if (shownInMemory.has(key)) return true;
@@ -45,11 +43,6 @@
   function rememberShown(key) {
     shownInMemory.add(key);
     try { sessionStorage.setItem(key, 'shown'); } catch { /* Memory still prevents repeats on this page. */ }
-  }
-  function eligibleItems(state) {
-    if (!Number.isFinite(entry.lastCheckedAt) || !state.initialized || state.loading || state.error || state.hasMore || state.nextCursor) return [];
-    return state.items.filter((item) => item && (item.type === 'NEW_ELIGIBLE' || item.type === 'CLOSING_SOON')
-      && item.eligibilityStatus === 'ELIGIBLE' && Date.parse(item.receivedAt) > entry.lastCheckedAt);
   }
   function summaryCard(type, itemCount, items) {
     if (!itemCount) return null;
@@ -73,9 +66,10 @@
       || document.querySelector('dialog[open]')) return false;
     const state = store.getState();
     if (!state.initialized || state.loading || state.error) return false;
-    const items = state.popup ? state.items.filter((item) => !item.read) : eligibleItems(state);
-    const newCount = state.popup ? state.popup.newEligibleCount : items.filter((item) => item.type === 'NEW_ELIGIBLE').length;
-    const deadlineCount = state.popup ? state.popup.closingSoonCount : items.filter((item) => item.type === 'CLOSING_SOON').length;
+    if (!state.popup) return false;
+    const items = state.items.filter((item) => !item.read);
+    const newCount = state.popup.newEligibleCount;
+    const deadlineCount = state.popup.closingSoonCount;
     if (!newCount && !deadlineCount) return false;
     const key = storageKey();
     if (wasShown(key)) return false;
@@ -101,8 +95,7 @@
     store.setProvider(mock.createMockProvider(options));
     const batchId = `preview-${mode}-${Date.now()}`;
     home = { ready: true, profileCompleted: true, eligibilityUpdating: false, onboarding: false };
-    entry = { userId: 'local-preview', loginSessionId: 'local-preview', batchId,
-      lastCheckedAt: Date.parse('2026-11-30T00:00:00+09:00') };
+    entry = { userId: 'local-preview', loginSessionId: batchId };
     void store.load();
     return true;
   }
