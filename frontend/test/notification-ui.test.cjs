@@ -34,8 +34,8 @@ function harness({ provider = true, status = 'authenticated', items = [], unread
   let subscriber; const calls = { load: 0, read: 0, all: 0, navigation: [] };
   const store = { getState: () => state, hasProvider: () => provider, subscribe(fn) { subscriber = fn; return () => {}; },
     setProvider() {}, async load() { calls.load++; }, async markRead(id) { calls.read++; const item = state.items.find((value) => value.id === id);
-      item.readAt = '2026-12-01T11:00:00+09:00'; state.unreadCount--; subscriber(state); return true; },
-    async markAllRead() { calls.all++; state.items.forEach((item) => { item.readAt = '2026-12-01T11:00:00+09:00'; });
+      item.readAt = '2026-12-01T11:00:00+09:00'; item.read = true; state.unreadCount--; subscriber(state); return true; },
+    async markAllRead() { calls.all++; state.items.forEach((item) => { item.readAt = '2026-12-01T11:00:00+09:00'; item.read = true; });
       state.unreadCount = 0; subscriber(state); return true; } };
   const document = { readyState: 'loading', body, createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag),
     addEventListener: (name, fn) => { events[name] ||= []; events[name].push(fn); },
@@ -51,7 +51,7 @@ function harness({ provider = true, status = 'authenticated', items = [], unread
     get panel() { return body.children[0]; }, click(target) { fire('click', { target }); } };
 }
 const item = (id, readAt = null) => ({ id, benefitId: null, destination: null, title: '<script>제목</script>',
-  type: 'NEW_ELIGIBLE', message: '<b>안내</b>', receivedAt: '2026-12-01T09:00:00+09:00', readAt, dDay: 33 });
+  type: 'NEW_ELIGIBLE', message: '<b>안내</b>', receivedAt: '2026-12-01T09:00:00+09:00', readAt, read: Boolean(readAt), dDay: 33 });
 
 test('inserts one bell after theme and keeps private data hidden for guests', () => {
   const h = harness({ status: 'unauthenticated' });

@@ -20,11 +20,11 @@
 .notification-item:hover, .notification-item:focus-visible { background: var(--color-hover-bg); }
 .notification-item.is-unread { background: var(--color-primary-light); }
 .notification-item__icon { display: grid; width: 32px; height: 32px; flex: 0 0 32px; place-items: center; border-radius: var(--radius-md); background: var(--color-status-green-bg); color: var(--color-status-green-text); }
-.notification-item--deadline_soon .notification-item__icon { background: var(--color-status-yellow-bg); color: var(--color-status-yellow-text); }
+.notification-item--closing_soon .notification-item__icon { background: var(--color-status-yellow-bg); color: var(--color-status-yellow-text); }
 .notification-item__body { display: grid; min-width: 0; gap: var(--space-xs); }
 .notification-item__top, .notification-item__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 .notification-item__type { color: var(--color-primary-text); font-weight: 700; }
-.notification-item--deadline_soon .notification-item__type, .notification-item--deadline_soon .notification-item__day { color: var(--color-status-yellow-text); }
+.notification-item--closing_soon .notification-item__type, .notification-item--closing_soon .notification-item__day { color: var(--color-status-yellow-text); }
 .notification-item__unread { color: var(--color-primary-text); font-size: .8em; }
 .notification-item__title, .notification-item__message { overflow-wrap: anywhere; white-space: normal; }
 .notification-item__title { color: var(--color-heading); font-size: var(--font-size-description); }

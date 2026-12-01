@@ -21,12 +21,12 @@
   function setEntryContext(value) {
     if (!value || ![value.userId, value.loginSessionId, value.batchId].every(validIdentity)
       || value.loginJustCompleted !== true
-      || typeof value.lastCheckedAt !== 'string' || !Number.isFinite(Date.parse(value.lastCheckedAt))) {
+      || (value.lastCheckedAt != null && (typeof value.lastCheckedAt !== 'string' || !Number.isFinite(Date.parse(value.lastCheckedAt))))) {
       entry = null;
       return false;
     }
     entry = { userId: value.userId, loginSessionId: value.loginSessionId,
-      batchId: value.batchId, lastCheckedAt: Date.parse(value.lastCheckedAt) };
+      batchId: value.batchId, lastCheckedAt: value.lastCheckedAt == null ? null : Date.parse(value.lastCheckedAt) };
     tryShow();
     return true;
   }
@@ -47,21 +47,23 @@
     try { sessionStorage.setItem(key, 'shown'); } catch { /* Memory still prevents repeats on this page. */ }
   }
   function eligibleItems(state) {
-    if (!state.initialized || state.loading || state.error || state.hasMore || state.nextCursor) return [];
-    return state.items.filter((item) => item && (item.type === 'NEW_ELIGIBLE' || item.type === 'DEADLINE_SOON')
+    if (!Number.isFinite(entry.lastCheckedAt) || !state.initialized || state.loading || state.error || state.hasMore || state.nextCursor) return [];
+    return state.items.filter((item) => item && (item.type === 'NEW_ELIGIBLE' || item.type === 'CLOSING_SOON')
       && item.eligibilityStatus === 'ELIGIBLE' && Date.parse(item.receivedAt) > entry.lastCheckedAt);
   }
-  function summaryCard(type, items) {
-    if (!items.length) return null;
-    const isDeadline = type === 'DEADLINE_SOON';
+  function summaryCard(type, itemCount, items) {
+    if (!itemCount) return null;
+    const isDeadline = type === 'CLOSING_SOON';
     const card = node('section', `notification-modal__card${isDeadline ? ' notification-modal__card--deadline' : ''}`);
     card.append(node('strong', 'notification-modal__card-heading', isDeadline ? '7일 이내 마감되는 혜택' : '새로 신청 가능한 혜택'));
-    card.append(node('span', 'notification-modal__card-count', `${items.length}건`));
+    card.append(node('span', 'notification-modal__card-count', `${itemCount}건`));
     const example = items[0];
-    const representative = node('p', 'notification-modal__example');
-    representative.append(node('span', '', example.title));
-    if (example.dDay !== null) representative.append(node('strong', 'notification-modal__day', `D${example.dDay >= 0 ? '-' + example.dDay : '+' + Math.abs(example.dDay)}`));
-    card.append(representative);
+    if (example) {
+      const representative = node('p', 'notification-modal__example');
+      representative.append(node('span', '', example.title));
+      if (example.dDay !== null) representative.append(node('strong', 'notification-modal__day', example.dDay === 0 ? 'D-Day' : `D-${example.dDay}`));
+      card.append(representative);
+    }
     return card;
   }
   function close() { if (dialog.open) dialog.close(); }
@@ -70,15 +72,18 @@
       || home.eligibilityUpdating || home.onboarding || !store.hasProvider() || dialog.open
       || document.querySelector('dialog[open]')) return false;
     const state = store.getState();
-    const items = eligibleItems(state);
-    if (!items.length) return false;
+    if (!state.initialized || state.loading || state.error) return false;
+    const items = state.popup ? state.items.filter((item) => !item.read) : eligibleItems(state);
+    const newCount = state.popup ? state.popup.newEligibleCount : items.filter((item) => item.type === 'NEW_ELIGIBLE').length;
+    const deadlineCount = state.popup ? state.popup.closingSoonCount : items.filter((item) => item.type === 'CLOSING_SOON').length;
+    if (!newCount && !deadlineCount) return false;
     const key = storageKey();
     if (wasShown(key)) return false;
     const newItems = items.filter((item) => item.type === 'NEW_ELIGIBLE');
-    const deadlineItems = items.filter((item) => item.type === 'DEADLINE_SOON');
-    title.textContent = newItems.length ? '새로운 맞춤 혜택이 있어요!' : '마감이 가까운 혜택이 있어요!';
-    description.textContent = newItems.length ? '지난번 확인 이후 달라진 혜택을 확인해 보세요.' : '신청 기간이 끝나기 전에 혜택을 확인해 보세요.';
-    summary.replaceChildren(...[summaryCard('NEW_ELIGIBLE', newItems), summaryCard('DEADLINE_SOON', deadlineItems)].filter(Boolean));
+    const deadlineItems = items.filter((item) => item.type === 'CLOSING_SOON');
+    title.textContent = newCount ? '새로운 맞춤 혜택이 있어요!' : '마감이 가까운 혜택이 있어요!';
+    description.textContent = newCount ? '지난번 확인 이후 달라진 혜택을 확인해 보세요.' : '신청 기간이 끝나기 전에 혜택을 확인해 보세요.';
+    summary.replaceChildren(...[summaryCard('NEW_ELIGIBLE', newCount, newItems), summaryCard('CLOSING_SOON', deadlineCount, deadlineItems)].filter(Boolean));
     lastOpener = typeof document.activeElement?.focus === 'function' ? document.activeElement : null;
     try { dialog.showModal(); } catch { return false; }
     rememberShown(key);
