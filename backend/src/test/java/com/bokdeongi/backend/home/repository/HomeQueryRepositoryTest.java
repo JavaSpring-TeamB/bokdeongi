@@ -53,7 +53,9 @@ class HomeQueryRepositoryTest {
                     amount_detail VARCHAR(4000),
                     rules_status VARCHAR(20) DEFAULT 'PENDING',
                     code_conflict BOOLEAN NOT NULL DEFAULT FALSE,
-                    unparsed_conditions VARCHAR(4000)
+                    unparsed_conditions VARCHAR(4000),
+                    target_scope VARCHAR(10),
+                    target_text VARCHAR(65535)
                 )
                 """);
 
@@ -194,7 +196,9 @@ class HomeQueryRepositoryTest {
                     exclusions,
                     amount_confidence,
                     amount_source_quote,
-                    support_type
+                    support_type,
+                    target_scope,
+                    target_text
                 ) VALUES (
                     1,
                     'ACTIVE',
@@ -206,7 +210,9 @@ class HomeQueryRepositoryTest {
                     '[]',
                     0.80,
                     '월 10만원 지급',
-                    '현금'
+                    '현금',
+                    'PERSONAL',
+                    '개인 생활지원 대상'
                 )
                 """);
 
@@ -257,6 +263,9 @@ class HomeQueryRepositoryTest {
         assertThat(benefit.rulesStatus()).isEqualTo("PENDING");
         assertThat(benefit.codeConflict()).isFalse();
         assertThat(benefit.unparsedConditions()).isNull();
+
+        assertThat(benefit.targetScope()).isEqualTo("PERSONAL");
+        assertThat(benefit.targetText()).isEqualTo("개인 생활지원 대상");
     }
 
     @Test
@@ -296,6 +305,9 @@ class HomeQueryRepositoryTest {
         assertThat(benefit.rulesStatus()).isEqualTo("PENDING");
         assertThat(benefit.codeConflict()).isFalse();
         assertThat(benefit.unparsedConditions()).isNull();
+
+        assertThat(benefit.targetScope()).isNull();
+        assertThat(benefit.targetText()).isNull();
     }
 
     @Test
