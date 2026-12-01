@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.bokdeongi.backend.home.repository.HomeQueryRepository.EligibleBenefitRow;
 import java.math.BigDecimal;
+import java.util.List;
 
 class HomeAmountRuleResolverTest {
 
@@ -795,5 +796,157 @@ class HomeAmountRuleResolverTest {
 
         assertThat(resolver.resolveConditionalAnnualAmount(row))
                 .isEqualTo(900000L);
+    }
+
+    private EligibleBenefitRow candidateBenefit(
+            String title,
+            String targetScope,
+            Long annualAmount,
+            String confidence,
+            String sourceQuote,
+            String period
+    ) {
+        return new EligibleBenefitRow(
+                1L,
+                title,
+                100000L,
+                annualAmount,
+                period,
+                null,
+                "[]",
+                new BigDecimal(confidence),
+                sourceQuote,
+                "현금",
+                null,
+                "DONE",
+                false,
+                null,
+                targetScope,
+                "테스트 지원 대상"
+        );
+    }
+
+    @Test
+    void 정상적인_개인_지원금은_후보_금액으로_산정한다() {
+        var row = candidateBenefit(
+                "개인 생활지원금",
+                "PERSONAL",
+                1200000L,
+                "0.90",
+                "매월 10만원 지급",
+                "MONTH"
+        );
+
+        assertThat(resolver.resolveCandidateAnnualAmount(row))
+                .isEqualTo(1200000L);
+    }
+
+    @Test
+    void 기업과_소상공인_지원금은_후보_금액에서_제외한다() {
+        for (String scope : new String[]{"CORP", "SMALL_BIZ", null}) {
+            var row = candidateBenefit(
+                    "생활지원금",
+                    scope,
+                    1200000L,
+                    "0.90",
+                    "매월 10만원 지급",
+                    "MONTH"
+            );
+
+            assertThat(resolver.resolveCandidateAnnualAmount(row))
+                    .isNull();
+        }
+    }
+
+    @Test
+    void 포상금과_융자는_후보_금액에서_제외한다() {
+        for (String title : List.of("신고 포상금", "생활비 융자")) {
+            var row = candidateBenefit(
+                    title,
+                    "PERSONAL",
+                    100000L,
+                    "0.90",
+                    "10만원 지급",
+                    "ONCE"
+            );
+
+            assertThat(resolver.resolveCandidateAnnualAmount(row))
+                    .isNull();
+        }
+    }
+
+    @Test
+    void 소득_기준을_추출한_금액은_제외한다() {
+        var row = candidateBenefit(
+                "개인 주거비 지원",
+                "PERSONAL",
+                100000L,
+                "0.90",
+                "연소득 10만원 이하",
+                "ONCE"
+        );
+
+        assertThat(resolver.resolveCandidateAnnualAmount(row))
+                .isNull();
+    }
+
+    @Test
+    void 지급_주기가_일치하지_않으면_제외한다() {
+        var row = candidateBenefit(
+                "개인 생활지원금",
+                "PERSONAL",
+                100000L,
+                "0.90",
+                "10만원/월",
+                "ONCE"
+        );
+
+        assertThat(resolver.resolveCandidateAnnualAmount(row))
+                .isNull();
+    }
+
+    @Test
+    void 자동_추출_신뢰도가_낮으면_제외한다() {
+        var row = candidateBenefit(
+                "개인 생활지원금",
+                "PERSONAL",
+                1200000L,
+                "0.79",
+                "매월 10만원 지급",
+                "MONTH"
+        );
+
+        assertThat(resolver.resolveCandidateAnnualAmount(row))
+                .isNull();
+    }
+
+    @Test
+    void 연간_환산_금액이_일치하지_않으면_제외한다() {
+        var row = candidateBenefit(
+                "개인 생활지원금",
+                "PERSONAL",
+                2400000L,
+                "0.90",
+                "매월 10만원 지급",
+                "MONTH"
+        );
+
+        assertThat(resolver.resolveCandidateAnnualAmount(row))
+                .isNull();
+    }
+
+    @Test
+    void 연간_금액이_없으면_후보_금액에서_제외한다() {
+        var row = candidateBenefit(
+                "개인 생활지원금",
+                "PERSONAL",
+                null,
+                "0.90",
+                "매월 10만원 지급",
+                "MONTH"
+        );
+
+        assertThat(resolver.resolveCandidateAnnualAmount(row))
+                .isNull();
     }
 }

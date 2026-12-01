@@ -6,6 +6,7 @@ import com.bokdeongi.backend.home.repository.HomeExclusionRepository.ExclusionMe
 import com.bokdeongi.backend.home.repository.HomeQueryRepository.EligibleBenefitRow;
 import org.springframework.stereotype.Service;
 
+import java.util.function.Function;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -174,6 +175,32 @@ public class HomeAmountService {
     public ReferenceAmount calculateReferenceAmount(
             List<EligibleBenefitRow> benefits
     ) {
+        return calculatePartialReference(
+                benefits,
+                homeAmountRuleResolver::resolveVerifiedAnnualAmount
+        );
+    }
+
+    /**
+     * 수동 검수 및 자동 추출 금액을 포함한
+     * 연간 참고 금액을 계산한다.
+     */
+    public ReferenceAmount calculateCandidateAmount(
+            List<EligibleBenefitRow> benefits
+    ) {
+        return calculatePartialReference(
+                benefits,
+                homeAmountRuleResolver::resolveCandidateAnnualAmount
+        );
+    }
+
+    /**
+     * 산정 가능한 현금성 혜택의 부분 합산 금액 계산
+     */
+    private ReferenceAmount calculatePartialReference(
+            List<EligibleBenefitRow> benefits,
+            Function<EligibleBenefitRow, Long> amountProvider
+    ) {
 
         List<EligibleBenefitRow> cashBenefits =
                 distinctBenefits(benefits).stream()
@@ -227,8 +254,8 @@ public class HomeAmountService {
                             Set.of()
                     );
 
-            // 검증되지 않은 지급 금액 제외
-            if (!hasVerifiedAnnualAmount(benefit)) {
+            // 현재 산정 방식에서 사용할 수 없는 금액 제외
+            if (amountProvider.apply(benefit) == null) {
                 excludedBenefitIds.add(benefit.benefitId());
                 continue;
             }
@@ -295,7 +322,7 @@ public class HomeAmountService {
                 homeExclusionResolver.resolve(
                         calculableBenefits,
                         exclusionMembers,
-                        homeAmountRuleResolver::resolveVerifiedAnnualAmount
+                        amountProvider
                 );
 
         if (exclusionResult.unresolved()) {
@@ -312,8 +339,7 @@ public class HomeAmountService {
 
                 amount = Math.addExact(
                         amount,
-                        homeAmountRuleResolver
-                                .resolveVerifiedAnnualAmount(benefit)
+                        amountProvider.apply(benefit)
                 );
             }
 

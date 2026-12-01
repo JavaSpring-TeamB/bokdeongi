@@ -8,12 +8,21 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.math.BigDecimal;
+
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * HOME-01 지급 금액 및 예상 수령액 산정 규칙
  */
 @Component
 public class HomeAmountRuleResolver {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(HomeAmountRuleResolver.class);
 
     private final ObjectMapper objectMapper =
             new ObjectMapper();
@@ -58,6 +67,211 @@ public class HomeAmountRuleResolver {
                 true,
                 true
         );
+    }
+
+    /**
+     * 검수된 지급 금액을 우선 사용하고,
+     * 검수 금액이 없으면 자동 추출된 연간 참고 금액을 확인한다.
+     */
+    public Long resolveCandidateAnnualAmount(EligibleBenefitRow benefit) {
+
+        if (benefit == null) {
+            return null;
+        }
+
+        if (!isPersonalCashCandidate(benefit)) {
+            log.debug(
+                    "[HOME-AMOUNT] benefitId={} reason=NOT_PERSONAL_CASH title={} targetScope={}",
+                    benefit.benefitId(),
+                    benefit.title(),
+                    benefit.targetScope()
+            );
+            return null;
+        }
+
+        Long verified = resolveVerifiedAnnualAmount(benefit);
+
+        if (verified != null) {
+            return verified;
+        }
+
+        if (benefit.annualAmount() == null
+                || benefit.annualAmount() <= 0) {
+            log.debug("[HOME-AMOUNT] benefitId={} reason=INVALID_ANNUAL_AMOUNT",
+                    benefit.benefitId());
+            return null;
+        }
+
+        if (benefit.maxAmount() == null
+                || benefit.maxAmount() <= 0) {
+            log.debug("[HOME-AMOUNT] benefitId={} reason=INVALID_MAX_AMOUNT",
+                    benefit.benefitId());
+            return null;
+        }
+
+        if (benefit.amountConfidence() == null
+                || benefit.amountConfidence()
+                .compareTo(new BigDecimal("0.80")) < 0) {
+            log.debug("[HOME-AMOUNT] benefitId={} reason=LOW_CONFIDENCE confidence={}",
+                    benefit.benefitId(),
+                    benefit.amountConfidence());
+            return null;
+        }
+
+        if (benefit.amountSourceQuote() == null
+                || benefit.amountSourceQuote().isBlank()) {
+            log.debug("[HOME-AMOUNT] benefitId={} reason=MISSING_SOURCE_QUOTE",
+                    benefit.benefitId());
+            return null;
+        }
+
+        if (!hasReliablePaymentQuote(benefit)) {
+            log.debug(
+                    "[HOME-AMOUNT] benefitId={} reason=UNRELIABLE_PAYMENT_QUOTE title={}",
+                    benefit.benefitId(),
+                    benefit.title()
+            );
+            return null;
+        }
+
+        String period = benefit.amountPeriod();
+
+        if (period == null) {
+            log.debug("[HOME-AMOUNT] benefitId={} reason=MISSING_PERIOD",
+                    benefit.benefitId());
+            return null;
+        }
+
+        long annual = benefit.annualAmount();
+        long max = benefit.maxAmount();
+
+        try {
+            Long result = switch (period) {
+                case "MONTH" ->
+                        annual == Math.multiplyExact(max, 12L)
+                                ? annual : null;
+
+                case "YEAR" ->
+                        annual == max ? annual : null;
+
+                case "ONCE" ->
+                        annual >= max && annual % max == 0
+                                ? annual : null;
+
+                default -> null;
+            };
+
+            if (result == null) {
+                log.debug("[HOME-AMOUNT] benefitId={} reason=PERIOD_OR_AMOUNT_MISMATCH period={} annual={} max={}",
+                        benefit.benefitId(), period, annual, max);
+            } else {
+                log.debug(
+                        "[HOME-AMOUNT] benefitId={} result=SUCCESS title={} amount={} period={} targetScope={} targetText={} sourceQuote={}",
+                        benefit.benefitId(),
+                        benefit.title(),
+                        result,
+                        benefit.amountPeriod(),
+                        benefit.targetScope(),
+                        benefit.targetText(),
+                        benefit.amountSourceQuote()
+                );
+            }
+
+            return result;
+
+        } catch (ArithmeticException e) {
+            log.debug("[HOME-AMOUNT] benefitId={} reason=AMOUNT_OVERFLOW",
+                    benefit.benefitId());
+            return null;
+        }
+    }
+
+    /**
+     * 개인 및 가구 대상의 지원금 참고 금액인지 확인한다.
+     * 사업자 지원금, 융자, 특수 목적 포상금은 제외한다.
+     */
+    private boolean isPersonalCashCandidate(EligibleBenefitRow benefit) {
+
+        if (benefit == null) {
+            return false;
+        }
+
+        // 개인 및 가구 대상 혜택만 허용
+        if (!"PERSONAL".equals(benefit.targetScope())) {
+            return false;
+        }
+
+        String title = benefit.title() == null
+                ? "" : benefit.title();
+
+        // 일반적인 개인 복지 지원금과 구분
+        List<String> excludedKeywords = List.of(
+                "융자",
+                "대출",
+                "포상금",
+                "신고보상금",
+                "시설설치",
+                "설비 설치",
+                "설비설치",
+                "창업지원",
+                "창업 지원",
+                "사업자 지원",
+                "기업 지원"
+        );
+
+        return excludedKeywords.stream()
+                .noneMatch(title::contains);
+    }
+
+    /**
+     * 지원 금액으로 사용하기 어려운 추출 근거를 제외한다.
+     */
+    private boolean hasReliablePaymentQuote(
+            EligibleBenefitRow benefit
+    ) {
+        String quote = benefit.amountSourceQuote();
+
+        if (quote == null || quote.isBlank()) {
+            return false;
+        }
+
+        String normalized = quote.replaceAll("\\s+", "");
+
+        List<String> excludedKeywords = List.of(
+                "연소득",
+                "월소득",
+                "소득기준",
+                "소득인정액",
+                "임차보증금",
+                "상금",
+                "포상금",
+                "사업주에대해서는",
+                "복무기간중",
+                "격년제"
+        );
+
+        if (excludedKeywords.stream()
+                .anyMatch(normalized::contains)) {
+            return false;
+        }
+
+        String period = benefit.amountPeriod();
+
+        // 월 지급액이 일회성 또는 연간 금액으로 분류된 경우
+        if (!"MONTH".equals(period)
+                && (normalized.contains("월최대")
+                || normalized.contains("만원/월")
+                || normalized.contains("원/월"))) {
+            return false;
+        }
+
+        // 일별·학기별 지급액은 지급 횟수가 불명확함
+        if (normalized.contains("1일")
+                || normalized.contains("학기당")) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

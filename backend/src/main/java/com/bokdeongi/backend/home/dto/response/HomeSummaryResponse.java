@@ -58,8 +58,41 @@ public record HomeSummaryResponse(
             int excludedBenefitCount,
             boolean referenceDuplicateExclusionApplied,
             Long conditionalAmount,
-            int conditionalBenefitCount
+            int conditionalBenefitCount,
+            CandidateAmount candidateAmount
     ) {
+
+        /**
+         * 기존 11개 필드 생성자 호환 유지
+         */
+        public AmountSummary(
+                Long estimatedAmount,
+                Long maxAmount,
+                Long annualizedAmount,
+                int unknownAmountCount,
+                boolean duplicateExclusionApplied,
+                Long calculableAmount,
+                int calculableBenefitCount,
+                int excludedBenefitCount,
+                boolean referenceDuplicateExclusionApplied,
+                Long conditionalAmount,
+                int conditionalBenefitCount
+        ) {
+            this(
+                    estimatedAmount,
+                    maxAmount,
+                    annualizedAmount,
+                    unknownAmountCount,
+                    duplicateExclusionApplied,
+                    calculableAmount,
+                    calculableBenefitCount,
+                    excludedBenefitCount,
+                    referenceDuplicateExclusionApplied,
+                    conditionalAmount,
+                    conditionalBenefitCount,
+                    new CandidateAmount(null, 0, 0, false)
+            );
+        }
 
         /**
          * 기존 5개 필드 생성자 호환 유지
@@ -80,9 +113,7 @@ public record HomeSummaryResponse(
                     null,
                     0,
                     0,
-                    false,
-                    null,
-                    0
+                    false
             );
         }
 
@@ -114,6 +145,18 @@ public record HomeSummaryResponse(
                     0
             );
         }
+    }
+
+    /**
+     * 자동 추출 금액을 포함한 현금성 혜택의
+     * 부분 합산 참고 금액.
+     */
+    public record CandidateAmount(
+            Long amount,
+            int includedCount,
+            int excludedCount,
+            boolean duplicateExclusionApplied
+    ) {
     }
 
     /**
