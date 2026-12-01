@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'home.js'), 'utf8');
 const homeHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
-function hooks(elements = {}) {
+function hooks(elements = {}, DateType = Date) {
   const window = {
     location: { search: '', protocol: 'http:', hostname: 'localhost' },
     addEventListener() {},
@@ -19,10 +19,17 @@ function hooks(elements = {}) {
     querySelector: (selector) => elements[selector] || null,
     querySelectorAll: (selector) => elements[`all:${selector}`] || []
   };
-  const context = { window, document, URLSearchParams, Date, Number, String, Array, Object, Error, Promise, console };
+  const context = { window, document, URLSearchParams, Date: DateType, Number, String, Array, Object, Error, Promise, console };
   vm.createContext(context);
-  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderSupportSummary, renderBenefitSummary, renderWeeklySummary, renderHome, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
+  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderSupportSummary, renderBenefitSummary, renderWeeklySummary, renderHome, renderApplications, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
   return context.__testHooks;
+}
+
+function dateAt(instant) {
+  return class extends Date {
+    constructor(...args) { super(...(args.length ? args : [instant])); }
+    static now() { return Date.parse(instant); }
+  };
 }
 
 function validActivity() {
@@ -212,6 +219,25 @@ test('maps known application statuses and escapes server-provided strings', () =
   assert.equal(api.applicationStatusLabel('SUBMITTED'), '신청 완료');
   assert.equal(api.applicationStatusLabel('unexpected'), '상태 확인 필요');
   assert.equal(api.escapeHtml('<혜택 & "안내">'), '&lt;혜택 &amp; &quot;안내&quot;&gt;');
+});
+
+test('renders application status classes without changing labels, links or progress', () => {
+  const target = { innerHTML: '' };
+  const api = hooks({ '#application-list': target });
+  api.authState.status = 'authenticated';
+  api.homeSummaryState.status = 'ready';
+  const statuses = ['IN_PROGRESS', 'SUBMITTED', 'SELECTED', 'REJECTED', 'CANCELED'];
+  api.renderApplications({ applicationSummary: {
+    inProgressCount: 1,
+    completedCount: 4,
+    items: statuses.map((appStatus, index) => ({ appStatus, benefitId: index + 1, title: `혜택 ${index + 1}`, step: 2, progressPercent: 50 }))
+  } });
+  for (const statusClass of ['in-progress', 'submitted', 'selected', 'rejected', 'canceled']) {
+    assert.match(target.innerHTML, new RegExp(`application-item--${statusClass}`));
+  }
+  assert.match(target.innerHTML, /신청 완료/);
+  assert.match(target.innerHTML, /benefit-detail\.html\?id=1/);
+  assert.match(target.innerHTML, /width: 50%/);
 });
 
 test('renders the four server-provided top-level eligibility counts including real zero', () => {
@@ -478,7 +504,7 @@ test('validates HOME-03 response period, event date and event type', () => {
 
 test('renders server calendar event types, dates and real benefit detail links', () => {
   const dom = calendarDom();
-  const api = hooks(dom.elements);
+  const api = hooks(dom.elements, dateAt('2026-11-05T03:00:00.000Z'));
   api.authState.status = 'authenticated';
   api.calendarState.displayedDate = new Date(2026, 10, 1);
   api.calendarState.selectedDate = '2026-11-05';

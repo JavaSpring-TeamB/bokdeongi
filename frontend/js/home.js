@@ -445,6 +445,16 @@ function applicationStatusLabel(status) {
   }[status] || '상태 확인 필요';
 }
 
+function applicationStatusClass(status) {
+  return {
+    IN_PROGRESS: 'in-progress',
+    SUBMITTED: 'submitted',
+    SELECTED: 'selected',
+    REJECTED: 'rejected',
+    CANCELED: 'canceled'
+  }[status] || 'unknown';
+}
+
 function renderApplications(data) {
   const target = document.querySelector('#application-list');
   if (!target) return;
@@ -481,7 +491,7 @@ function renderApplications(data) {
     const hasProgress = Number.isInteger(item.progressPercent) && item.progressPercent >= 0 && item.progressPercent <= 100;
     const progress = hasProgress ? `<div class="application-item__progress"><span class="progress-track"><span style="width: ${item.progressPercent}%"></span></span><small>${item.progressPercent}%</small></div>` : '';
     const step = Number.isInteger(item.step) ? `${item.step}단계 진행 중` : '현재 단계 확인 중';
-    return `<a class="application-item" href="${href}">${getApplicationIcon('wallet')}<span><strong class="application-item__name">${title}</strong><span class="application-item__stage">${step}</span></span><span class="application-item__status">${applicationStatusLabel(item.appStatus)}</span>${progress}</a>`;
+    return `<a class="application-item application-item--${applicationStatusClass(item.appStatus)}" href="${href}">${getApplicationIcon('wallet')}<span><strong class="application-item__name">${title}</strong><span class="application-item__stage">${step}</span></span><span class="application-item__status">${applicationStatusLabel(item.appStatus)}</span>${progress}</a>`;
   }).join('');
   target.innerHTML = `${counts}${markup}<a class="btn btn-secondary application-all-link" href="application-status.html">신청 현황 전체 보기</a>`;
 }
