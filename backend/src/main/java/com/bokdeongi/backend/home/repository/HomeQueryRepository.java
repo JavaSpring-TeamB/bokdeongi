@@ -90,7 +90,9 @@ public class HomeQueryRepository {
                    b.amount_detail,
                    b.rules_status,
                    b.code_conflict,
-                   b.unparsed_conditions
+                   b.unparsed_conditions,
+                   b.target_scope,
+                   b.target_text
             FROM eligibility_results er
             JOIN users u ON u.id = er.user_id
             JOIN benefits b ON b.id = er.benefit_id
@@ -116,7 +118,9 @@ public class HomeQueryRepository {
                         rs.getString("amount_detail"),
                         rs.getString("rules_status"),
                         rs.getBoolean("code_conflict"),
-                        rs.getString("unparsed_conditions")
+                        rs.getString("unparsed_conditions"),
+                        rs.getString("target_scope"),
+                        rs.getString("target_text")
                 ), userId);
     }
 
@@ -192,8 +196,45 @@ public class HomeQueryRepository {
             String amountDetail,
             String rulesStatus,
             boolean codeConflict,
-            String unparsedConditions
+            String unparsedConditions,
+            String targetScope,
+            String targetText
     ) {
+        public EligibleBenefitRow(
+                Long benefitId,
+                String title,
+                Long maxAmount,
+                Long annualAmount,
+                String amountPeriod,
+                LocalDate applyEnd,
+                String exclusions,
+                BigDecimal amountConfidence,
+                String amountSourceQuote,
+                String supportType,
+                String amountDetail,
+                String rulesStatus,
+                boolean codeConflict,
+                String unparsedConditions
+        ) {
+            this(
+                    benefitId,
+                    title,
+                    maxAmount,
+                    annualAmount,
+                    amountPeriod,
+                    applyEnd,
+                    exclusions,
+                    amountConfidence,
+                    amountSourceQuote,
+                    supportType,
+                    amountDetail,
+                    rulesStatus,
+                    codeConflict,
+                    unparsedConditions,
+                    null,
+                    null
+            );
+        }
     }
 
     public record ApplicationRow(

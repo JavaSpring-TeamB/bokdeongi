@@ -189,6 +189,10 @@ public class HomeService {
         HomeAmountService.ConditionalAmount conditionalAmount =
                 homeAmountService.calculateConditionalAmount(benefits);
 
+        // 자동 추출 금액을 포함한 부분 합산 참고 금액
+        HomeAmountService.ReferenceAmount candidateAmount =
+                homeAmountService.calculateCandidateAmount(benefits);
+
         return new HomeSummaryResponse.AmountSummary(
                 amountSummary.estimatedAmount(),
                 amountSummary.maxAmount(),
@@ -200,7 +204,13 @@ public class HomeService {
                 referenceAmount.excludedCount(),
                 referenceAmount.duplicateExclusionApplied(),
                 conditionalAmount.amount(),
-                conditionalAmount.benefitCount()
+                conditionalAmount.benefitCount(),
+                new HomeSummaryResponse.CandidateAmount(
+                        candidateAmount.amount(),
+                        candidateAmount.includedCount(),
+                        candidateAmount.excludedCount(),
+                        candidateAmount.duplicateExclusionApplied()
+                )
         );
     }
 

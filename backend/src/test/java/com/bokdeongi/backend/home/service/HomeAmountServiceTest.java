@@ -1186,4 +1186,119 @@ class HomeAmountServiceTest {
         assertThat(result.amount()).isNull();
         assertThat(result.benefitCount()).isZero();
     }
+
+    private EligibleBenefitRow candidateBenefit(
+            Long id,
+            Long annualAmount,
+            String targetScope,
+            String supportType
+    ) {
+        return new EligibleBenefitRow(
+                id,
+                "테스트 개인 지원금 " + id,
+                annualAmount,
+                annualAmount,
+                "YEAR",
+                null,
+                "[]",
+                new BigDecimal("0.90"),
+                "연간 정액 지원금 지급",
+                supportType,
+                null,
+                "DONE",
+                false,
+                null,
+                targetScope,
+                "테스트 지원 대상"
+        );
+    }
+
+    @Test
+    void 정상적인_후보_금액만_합산한다() {
+        var result = service.calculateCandidateAmount(List.of(
+                candidateBenefit(1L, 1200000L, "PERSONAL", "현금"),
+                candidateBenefit(2L, 800000L, "PERSONAL", "현금"),
+                candidateBenefit(3L, 5000000L, "CORP", "현금")
+        ));
+
+        assertThat(result.amount()).isEqualTo(2000000L);
+        assertThat(result.includedCount()).isEqualTo(2);
+        assertThat(result.excludedCount()).isEqualTo(1);
+        assertThat(result.duplicateExclusionApplied()).isFalse();
+    }
+
+    @Test
+    void 융자와_현물은_후보_금액에_포함하지_않는다() {
+        var result = service.calculateCandidateAmount(List.of(
+                candidateBenefit(1L, 1000000L, "PERSONAL", "현금"),
+                candidateBenefit(2L, 50000000L, "PERSONAL", "현금(융자)"),
+                candidateBenefit(3L, 300000L, "PERSONAL", "현물")
+        ));
+
+        assertThat(result.amount()).isEqualTo(1000000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isZero();
+    }
+
+    @Test
+    void 후보_금액도_중복_수급_제한을_적용한다() {
+        when(homeExclusionRepository.findExclusionMembers(
+                List.of(1L, 2L, 3L)
+        )).thenReturn(List.of(
+                member(1L, 1L, 1),
+                member(1L, 2L, 1)
+        ));
+
+        var result = service.calculateCandidateAmount(List.of(
+                candidateBenefit(1L, 300000L, "PERSONAL", "현금"),
+                candidateBenefit(2L, 1000000L, "PERSONAL", "현금"),
+                candidateBenefit(3L, 500000L, "PERSONAL", "현금")
+        ));
+
+        assertThat(result.amount()).isEqualTo(1500000L);
+        assertThat(result.includedCount()).isEqualTo(2);
+        assertThat(result.excludedCount()).isEqualTo(1);
+        assertThat(result.duplicateExclusionApplied()).isTrue();
+    }
+
+    @Test
+    void 동일한_후보_혜택은_한번만_합산한다() {
+        var row = candidateBenefit(
+                1L, 1000000L, "PERSONAL", "현금"
+        );
+
+        var result = service.calculateCandidateAmount(
+                List.of(row, row)
+        );
+
+        assertThat(result.amount()).isEqualTo(1000000L);
+        assertThat(result.includedCount()).isEqualTo(1);
+        assertThat(result.excludedCount()).isZero();
+    }
+
+    @Test
+    void 산정_가능한_후보가_없으면_null을_반환한다() {
+        var result = service.calculateCandidateAmount(List.of(
+                candidateBenefit(1L, 1000000L, "CORP", "현금"),
+                candidateBenefit(2L, 2000000L, "SMALL_BIZ", "현금")
+        ));
+
+        assertThat(result.amount()).isNull();
+        assertThat(result.includedCount()).isZero();
+        assertThat(result.excludedCount()).isEqualTo(2);
+    }
+
+    @Test
+    void 자동_추출_후보_금액을_실제_수령액으로_사용하지_않는다() {
+        var row = candidateBenefit(
+                1L, 1200000L, "PERSONAL", "현금"
+        );
+
+        var result = service.calculate(List.of(row));
+        var candidate = service.calculateCandidateAmount(List.of(row));
+
+        assertThat(result.estimatedAmount()).isNull();
+        assertThat(result.maxAmount()).isNull();
+        assertThat(candidate.amount()).isEqualTo(1200000L);
+    }
 }
