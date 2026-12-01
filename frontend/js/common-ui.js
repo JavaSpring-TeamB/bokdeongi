@@ -20,7 +20,6 @@
         document.documentElement.style.setProperty('--font-scale', scale);
         document.querySelectorAll('[data-font-size="decrease"]').forEach((button) => { button.disabled = scale <= MIN_FONT_SCALE; });
         document.querySelectorAll('[data-font-size="increase"]').forEach((button) => { button.disabled = scale >= MAX_FONT_SCALE; });
-        updateHeaderLayout();
     }
 
     function updateHeaderLayout() {
@@ -122,6 +121,7 @@
     configureFontButtons();
     applyFontScale(getFontScale());
     applyTheme(getTheme());
+    updateHeaderLayout();
     window.addEventListener('resize', updateHeaderLayout);
     document.fonts?.ready.then(updateHeaderLayout);
     document.querySelectorAll('.site-header').forEach((header) => {

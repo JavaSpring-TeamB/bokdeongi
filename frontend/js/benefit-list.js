@@ -661,7 +661,6 @@ async function requestBenefits(page) {
         if (requestId !== searchRequestId) return;
 
         state.response = payload;
-        if (!state.hashtag) state.query = payload.keyword;
         state.currentPage = payload.page + 1;
         state.screen = 'RESULT';
         render();
@@ -695,23 +694,51 @@ function syncSearchUrl({ push = false } = {}) {
     updateHistory.call(window.history, null, '', path + (query ? '?' + query : ''));
 }
 
-function runSearch() {
-    const query = normalizeQuery($('#benefit-search-input').value);
-    if (!query) {
-        $('#search-message').textContent = '검색어를 입력해주세요.';
-        return;
-    }
+function hasSelectedFilters() {
+    return state.statuses.length || state.fields.length || state.targets.length;
+}
+
+function showInitialResults() {
+    searchRequestId += 1;
+    if (activeController) activeController.abort();
+    activeController = null;
+    resetFavoriteStates();
+    state.response = null;
+    state.currentPage = 1;
+    state.screen = 'INITIAL';
+    state.errorKind = null;
+    state.errorMessage = '';
+    render();
+}
+
+function searchFromInput({ preserveHashtag = false } = {}) {
+    const input = $('#benefit-search-input');
+    const query = normalizeQuery(input.value);
     if (!isValidSearchQuery(query)) {
         $('#search-message').textContent = '두 글자 이상의 검색어를 입력하고, 문자 또는 숫자를 포함해주세요.';
-        return;
+        state.query = '';
+        state.hashtag = '';
+        syncSearchUrl({ push: true });
+        showInitialResults();
+        return false;
     }
 
-    $('#benefit-search-input').value = query;
+    input.value = query;
     $('#search-message').textContent = '';
-    state.query = query;
-    state.hashtag = '';
+    if (preserveHashtag && state.hashtag === query) {
+        state.query = '';
+    } else {
+        state.query = query;
+        state.hashtag = '';
+    }
     syncSearchUrl({ push: true });
-    requestBenefits(1);
+    if (query || hasSelectedFilters()) requestBenefits(1);
+    else showInitialResults();
+    return true;
+}
+
+function runSearch() {
+    searchFromInput();
 }
 
 function searchByHashtag(hashtag) {
@@ -727,23 +754,16 @@ function searchByHashtag(hashtag) {
 }
 
 function reset() {
-    searchRequestId += 1;
-    if (activeController) activeController.abort();
-    activeController = null;
-    resetFavoriteStates();
     state.query = '';
     state.hashtag = '';
     state.sort = 'relevance';
     state.statuses = [];
     state.fields = [];
     state.targets = [];
-    state.response = null;
-    state.currentPage = 1;
-    state.screen = 'INITIAL';
     $('#benefit-search-input').value = '';
     $('#search-message').textContent = '';
     syncSortControl();
-    render();
+    showInitialResults();
 }
 
 function updateFilterSelection(group, value, checked) {
@@ -779,7 +799,11 @@ function applyKeywordFromUrl(request = true) {
     $('#benefit-search-input').value = keyword || hashtag;
     syncSortControl();
     renderFilters();
-    if (request && (keyword || hashtag || state.statuses.length || state.fields.length || state.targets.length)) requestBenefits(1);
+    $('#search-message').textContent = '';
+    if (request) {
+        if (keyword || hashtag || hasSelectedFilters()) requestBenefits(1);
+        else showInitialResults();
+    }
 }
 
 function syncSortControl() {
@@ -809,6 +833,11 @@ function setup() {
         event.preventDefault();
         runSearch();
     });
+    $('#benefit-search-input').addEventListener('input', (event) => {
+        if (!normalizeQuery(event.target.value) && (state.query || state.hashtag)) {
+            searchFromInput();
+        }
+    });
     document.addEventListener('bokdeongi:pagination', (event) => {
         if (state.screen !== 'RESULT' || !state.response) return;
         const page = event.detail.page;
@@ -825,9 +854,8 @@ function setup() {
             state.statuses = [];
             state.fields = [];
             state.targets = [];
-            syncSearchUrl({ push: true });
             renderFilters();
-            requestBenefits(1);
+            searchFromInput({ preserveHashtag: true });
             return;
         }
         const keywordTarget = event.target.closest('[data-keyword]');
@@ -872,9 +900,8 @@ function setup() {
         const input = event.target.closest('[data-filter-group]');
         if (!input) return;
         updateFilterSelection(input.dataset.filterGroup, input.value, input.checked);
-        syncSearchUrl({ push: true });
         renderFilters();
-        requestBenefits(1);
+        searchFromInput({ preserveHashtag: true });
     });
     window.addEventListener?.('popstate', () => applyKeywordFromUrl(true));
     applyKeywordFromUrl();
