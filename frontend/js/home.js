@@ -750,6 +750,12 @@ function renderHome() {
   renderCalendar();
   const timestamp = document.querySelector('#data-updated-at');
   if (timestamp) timestamp.textContent = benefitDataUpdatedAtText(data);
+  window.BokdeongiNotificationModal?.updateHomeState({
+    ready: authState.status === 'authenticated' && homeSummaryState.status === 'ready',
+    profileCompleted: data?.profileCompleted === true,
+    eligibilityUpdating: data?.eligibilityUpdating === true,
+    onboarding: oauthResult.profileOnboardingRequested && !oauthResult.profileOnboardingHandled
+  });
 }
 
 async function loadHomeSummary({ force = false } = {}) {

@@ -1,0 +1,98 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'notification-modal.js'), 'utf8');
+
+class Node {
+  constructor() { this.children = []; this.textContent = ''; this.handlers = {}; this.open = false; this.className = ''; }
+  append(...values) { this.children.push(...values); }
+  replaceChildren(...values) { this.children = values; }
+  addEventListener(name, fn) { this.handlers[name] = fn; }
+  showModal() { this.open = true; }
+  close() { this.open = false; this.handlers.close?.(); }
+  focus() { this.focused = true; }
+  walk() { return this.children.flatMap((child) => [child, ...child.walk()]); }
+}
+const notification = (type, id = type) => ({ id, type, title: '<b>혜택</b>', dDay: type === 'DEADLINE_SOON' ? 3 : 33,
+  receivedAt: '2026-12-01T09:00:00+09:00', eligibilityStatus: 'ELIGIBLE' });
+const entry = { userId: 'user-a', loginSessionId: 'session-a', batchId: 'batch-a',
+  loginJustCompleted: true, lastCheckedAt: '2026-11-30T00:00:00+09:00' };
+function harness({ items = [], status = 'authenticated', provider = true, ready = true, profileCompleted = true,
+  eligibilityUpdating = false, hasMore = false, error = null, otherModal = false } = {}) {
+  const dialog = new Node(); const title = new Node(); const description = new Node(); const summary = new Node();
+  const events = {}; const storage = new Map(); const opener = new Node();
+  const state = { items, initialized: true, loading: false, error, hasMore, nextCursor: null, unreadCount: items.length };
+  let subscriber; let openCalls = 0; let loadCalls = 0;
+  const store = { getState: () => state, hasProvider: () => provider, subscribe: (fn) => { subscriber = fn; },
+    setProvider() {}, async load() { loadCalls++; subscriber(); } };
+  const document = { activeElement: opener, createElement: () => new Node(), querySelector(selector) {
+    return { '#notification-modal': dialog, '#notification-modal-title': title,
+      '#notification-modal-description': description, '#notification-modal-summary': summary }[selector]
+      || (selector === 'dialog[open]' && otherModal ? new Node() : null);
+  } };
+  const window = { BokdeongiNotifications: { store }, BokdeongiAuth: { getAuthenticationState: () => status },
+    BokdeongiNotificationUI: { openPanel() { openCalls++; return true; } },
+    addEventListener(name, fn) { events[name] = fn; } };
+  const sessionStorage = { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  vm.runInNewContext(source, { window, document, sessionStorage, Date, Number, Object, Set });
+  const api = window.BokdeongiNotificationModal;
+  api.updateHomeState({ ready, profileCompleted, eligibilityUpdating });
+  return { api, dialog, title, description, summary, state, events, storage, opener,
+    notify: () => subscriber(), get openCalls() { return openCalls; }, get loadCalls() { return loadCalls; } };
+}
+test('summarizes new, deadline, and mixed batches using the shared store', () => {
+  for (const [types, expectedCards, heading] of [
+    [['NEW_ELIGIBLE'], 1, '새로운 맞춤 혜택이 있어요!'],
+    [['DEADLINE_SOON'], 1, '마감이 가까운 혜택이 있어요!'],
+    [['NEW_ELIGIBLE', 'DEADLINE_SOON'], 2, '새로운 맞춤 혜택이 있어요!']
+  ]) {
+    const h = harness({ items: types.map(notification) });
+    assert.equal(h.api.setEntryContext(entry), true);
+    assert.equal(h.dialog.open, true);
+    assert.equal(h.summary.children.length, expectedCards);
+    assert.equal(h.title.textContent, heading);
+    assert.equal(h.summary.walk().find((node) => node.textContent === '<b>혜택</b>').textContent, '<b>혜택</b>');
+    assert.equal(h.loadCalls, 0);
+  }
+});
+test('requires verified entry, completed profile, ready eligibility, full list, and no competing dialog', () => {
+  for (const config of [{ items: [] }, { provider: false }, { status: 'unauthenticated' },
+    { profileCompleted: false }, { eligibilityUpdating: true }, { ready: false },
+    { hasMore: true }, { error: new Error('offline') }, { otherModal: true }]) {
+    const h = harness({ items: [notification('NEW_ELIGIBLE')], ...config });
+    h.api.setEntryContext(entry);
+    assert.equal(h.dialog.open, false);
+  }
+  const h = harness({ items: [notification('NEW_ELIGIBLE')] });
+  assert.equal(h.api.setEntryContext({ ...entry, loginJustCompleted: false }), false);
+  assert.equal(h.dialog.open, false);
+});
+test('closing preserves unread state and session batch history prevents repeats', () => {
+  const h = harness({ items: [notification('NEW_ELIGIBLE')] });
+  h.api.setEntryContext(entry); h.api.close();
+  assert.equal(h.state.unreadCount, 1);
+  assert.equal(h.api.tryShow(), false);
+  assert.equal(h.storage.size, 1);
+  assert.equal(h.opener.focused, true);
+});
+test('view button opens header and authentication loss closes popup', () => {
+  const h = harness({ items: [notification('NEW_ELIGIBLE')] });
+  h.api.setEntryContext(entry);
+  h.dialog.handlers.click({ target: { closest: (selector) => selector === '[data-notification-modal-view]' } });
+  assert.equal(h.dialog.open, false); assert.equal(h.openCalls, 1); assert.equal(h.state.unreadCount, 1);
+  h.api.setEntryContext({ ...entry, batchId: 'batch-b' });
+  assert.equal(h.dialog.open, true);
+  h.events['bokdeongi:auth-state-change']({ detail: { status: 'unauthenticated' } });
+  assert.equal(h.dialog.open, false);
+  assert.equal(h.api.tryShow(), false);
+});
+test('temporary authentication checking closes without repeating the same batch', () => {
+  const h = harness({ items: [notification('NEW_ELIGIBLE')] });
+  h.api.setEntryContext(entry);
+  h.events['bokdeongi:auth-state-change']({ detail: { status: 'checking' } });
+  assert.equal(h.dialog.open, false);
+  h.events['bokdeongi:auth-state-change']({ detail: { status: 'authenticated' } });
+  assert.equal(h.dialog.open, false);
+});
