@@ -21,7 +21,7 @@ function hooks(elements = {}, DateType = Date) {
   };
   const context = { window, document, URLSearchParams, Date: DateType, Number, String, Array, Object, Error, Promise, console };
   vm.createContext(context);
-  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderSupportSummary, renderBenefitSummary, renderWeeklySummary, renderHome, renderApplications, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
+  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderSupportSummary, renderBenefitSummary, renderWeeklySummary, renderHome, renderApplications, loadHomeSummary, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, setAuthenticationStatus, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
   return context.__testHooks;
 }
 
@@ -140,7 +140,144 @@ test('accepts the HOME-01 DTO shape including nullable monetary fields', () => {
   assert.equal(hooks().isHomeSummaryResponse(validSummary()), true);
 });
 
-test('renders server amounts as null, zero, or formatted won without substituting reference totals', () => {
+test('renders only the server candidate reference amount, counts and duplicate notice', () => {
+  const support = { innerHTML: '' };
+  const api = hooks({ '#support-summary': support });
+  api.authState.status = 'authenticated';
+  api.homeSummaryState.status = 'ready';
+  const summary = validSummary();
+  summary.amountSummary.candidateAmount = {
+    amount: 23475000, includedCount: 15, excludedCount: 55, duplicateExclusionApplied: true
+  };
+  assert.equal(api.isHomeSummaryResponse(summary), true);
+  api.renderSupportSummary(summary);
+  assert.doesNotMatch(support.innerHTML, /예상 수령액|최대 수령액|산정 준비 중/);
+  assert.match(support.innerHTML, /^<div class="support-item support-item--candidate">/);
+  assert.match(support.innerHTML, /자동 추출 지원금 참고 금액[\s\S]*?23,475,000원/);
+  assert.match(support.innerHTML, /산정 포함 15건 · 산정 제외 55건/);
+  assert.match(support.innerHTML, /중복 제한 적용/);
+  assert.match(support.innerHTML, /공고문에서 자동 추출한 참고 금액으로, 실제 수급 자격 및 지급 금액과 다를 수 있습니다/);
+  assert.doesNotMatch(support.innerHTML, /1,200,000원/);
+
+  summary.amountSummary.estimatedAmount = 1000;
+  summary.amountSummary.maxAmount = 2000;
+  summary.amountSummary.candidateAmount.amount = 0;
+  summary.amountSummary.candidateAmount.duplicateExclusionApplied = false;
+  api.renderSupportSummary(summary);
+  assert.doesNotMatch(support.innerHTML, /예상 수령액|최대 수령액|1,000원|2,000원/);
+  assert.match(support.innerHTML, /자동 추출 지원금 참고 금액[\s\S]*?0원/);
+  assert.match(support.innerHTML, /중복 제한 미적용/);
+
+  summary.amountSummary.candidateAmount.amount = null;
+  api.renderSupportSummary(summary);
+  assert.doesNotMatch(support.innerHTML, /자동 추출 지원금 참고 금액|산정 포함|산정 제외|공고문에서 자동 추출|예상 수령액|최대 수령액/);
+  delete summary.amountSummary.candidateAmount;
+  assert.equal(api.isHomeSummaryResponse(summary), true);
+  api.renderSupportSummary(summary);
+  assert.doesNotMatch(support.innerHTML, /자동 추출 지원금 참고 금액/);
+});
+
+test('rejects malformed candidate data without converting it into a display amount', () => {
+  const api = hooks();
+  const summary = validSummary();
+  summary.amountSummary.candidateAmount = {
+    amount: 100, includedCount: 1, excludedCount: 0, duplicateExclusionApplied: false
+  };
+  for (const [field, value] of [['amount', '100'], ['amount', Infinity], ['amount', -1],
+    ['includedCount', '1'], ['includedCount', -1], ['excludedCount', null],
+    ['duplicateExclusionApplied', 'false']]) {
+    const invalid = structuredClone(summary);
+    invalid.amountSummary.candidateAmount[field] = value;
+    assert.equal(api.isHomeSummaryResponse(invalid), false, `${field}=${value}`);
+  }
+  summary.amountSummary.candidateAmount = null;
+  assert.equal(api.isHomeSummaryResponse(summary), false);
+});
+
+test('clears stale support amounts during eligibility updates and shows refreshed server values', () => {
+  const support = { innerHTML: '' };
+  const benefits = { innerHTML: '' };
+  const api = hooks({ '#support-summary': support, '#benefit-summary': benefits });
+  api.authState.status = 'authenticated';
+  api.homeSummaryState.status = 'ready';
+  const summary = validSummary();
+  summary.amountSummary.estimatedAmount = 1000;
+  summary.amountSummary.candidateAmount = {
+    amount: 2000, includedCount: 1, excludedCount: 2, duplicateExclusionApplied: false
+  };
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /2,000원/);
+  summary.eligibilityUpdating = true;
+  api.renderSupportSummary(summary);
+  api.renderBenefitSummary(summary);
+  assert.match(support.innerHTML, /지원금 산정 중/);
+  assert.doesNotMatch(support.innerHTML, /1,000원|2,000원|산정 포함|산정 제외|중복 제한|금액 정보 미확인/);
+  assert.match(benefits.innerHTML, /자격 판정 결과를 분석하고 있어요/);
+  summary.eligibilityUpdating = false;
+  summary.amountSummary.candidateAmount.amount = 3000;
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /3,000원/);
+  assert.doesNotMatch(support.innerHTML, /2,000원/);
+});
+
+test('hides amounts for guests and incomplete profiles, and clears the previous account on sign-out', () => {
+  const support = { innerHTML: '' };
+  const api = hooks({ '#support-summary': support });
+  const summary = validSummary();
+  summary.amountSummary.candidateAmount = {
+    amount: 7000, includedCount: 1, excludedCount: 0, duplicateExclusionApplied: false
+  };
+  api.authState.status = 'unauthenticated';
+  api.homeSummaryState.status = 'ready';
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /로그인하면/);
+  assert.doesNotMatch(support.innerHTML, /7,000원/);
+  api.authState.status = 'authenticated';
+  summary.profileCompleted = false;
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /프로필을 완료하면/);
+  assert.doesNotMatch(support.innerHTML, /7,000원/);
+  summary.profileCompleted = true;
+  api.homeSummaryState.data = summary;
+  api.renderSupportSummary(summary);
+  assert.match(support.innerHTML, /7,000원/);
+  api.setAuthenticationStatus('unauthenticated');
+  assert.equal(api.homeSummaryState.data, null);
+  assert.match(support.innerHTML, /로그인하면/);
+  assert.doesNotMatch(support.innerHTML, /7,000원/);
+  api.authState.status = 'authenticated';
+  api.homeSummaryState.status = 'loading';
+  api.renderSupportSummary(api.homeSummaryState.data);
+  assert.doesNotMatch(support.innerHTML, /7,000원/);
+});
+
+test('HOME-01 uses its existing authenticated request and retry to replace an error with fresh amounts', async () => {
+  const support = { innerHTML: '' };
+  const api = hooks({ '#support-summary': support });
+  api.authState.status = 'authenticated';
+  const paths = [];
+  let fail = true;
+  const summary = validSummary();
+  summary.amountSummary.candidateAmount = {
+    amount: 9000, includedCount: 2, excludedCount: 1, duplicateExclusionApplied: false
+  };
+  api.window.BokdeongiAuth = { authenticatedFetch: async (path) => {
+    paths.push(path);
+    return fail ? { ok: false, status: 503 } : { ok: true, json: async () => summary };
+  } };
+  await api.loadHomeSummary();
+  assert.equal(api.homeSummaryState.status, 'error');
+  assert.match(support.innerHTML, /data-retry-section="support"/);
+  fail = false;
+  await api.loadHomeSummary({ force: true });
+  assert.equal(api.homeSummaryState.status, 'ready');
+  assert.match(support.innerHTML, /9,000원/);
+  assert.deepEqual(paths, ['/api/home/summary', '/api/home/summary']);
+  await api.loadHomeSummary();
+  assert.equal(paths.length, 2);
+});
+
+test('omits estimated and maximum amounts even when the server provides numbers', () => {
   const support = { innerHTML: '' };
   const api = hooks({ '#support-summary': support });
   api.authState.status = 'authenticated';
@@ -148,8 +285,7 @@ test('renders server amounts as null, zero, or formatted won without substitutin
   const summary = validSummary();
   summary.amountSummary.calculableAmount = 7777777;
   api.renderSupportSummary(summary);
-  assert.match(support.innerHTML, /예상 수령액<\/p><p class="support-item__amount">산정 준비 중/);
-  assert.match(support.innerHTML, /최대 수령액<\/p><p class="support-item__amount">산정 준비 중/);
+  assert.doesNotMatch(support.innerHTML, /예상 수령액|최대 수령액|산정 준비 중/);
   assert.doesNotMatch(support.innerHTML, /연간 환산 참고 금액|1,200,000원/);
   assert.match(support.innerHTML, /금액 정보 미확인 혜택 2건/);
   assert.match(support.innerHTML, /금액 정보 미확인 혜택 2건 · 중복 수급 가능 여부는 혜택별로 확인해 주세요/);
@@ -161,8 +297,7 @@ test('renders server amounts as null, zero, or formatted won without substitutin
   summary.amountSummary.duplicateExclusionApplied = true;
   assert.equal(api.isHomeSummaryResponse(summary), true);
   api.renderSupportSummary(summary);
-  assert.match(support.innerHTML, /예상 수령액<\/p><p class="support-item__amount">0원/);
-  assert.match(support.innerHTML, /최대 수령액<\/p><p class="support-item__amount">1,234,567,890,123원/);
+  assert.doesNotMatch(support.innerHTML, /예상 수령액|최대 수령액|1,234,567,890,123원/);
   assert.match(support.innerHTML, /중복 수급 제외 규칙을 반영했어요/);
   summary.amountSummary.annualizedAmount = null;
   api.renderSupportSummary(summary);
@@ -189,8 +324,17 @@ test('renders conditional amount and count only when the amount is available, in
   api.renderSupportSummary(summary);
   assert.match(support.innerHTML, /1,234,567,890,123원/);
   assert.match(support.innerHTML, /12건/);
-  assert.match(support.innerHTML, /예상 수령액<\/p><p class="support-item__amount">산정 준비 중/);
-  assert.match(support.innerHTML, /최대 수령액<\/p><p class="support-item__amount">산정 준비 중/);
+  assert.doesNotMatch(support.innerHTML, /예상 수령액|최대 수령액|산정 준비 중/);
+});
+
+test('keeps the reference card heading and a single-column layout without a leading divider', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'home.css'), 'utf8');
+  assert.match(homeHtml, /<h2 id="support-title">맞춤 지원금 참고 금액<\/h2>/);
+  assert.match(homeHtml, /aria-label="자동 추출 금액은 실제 수급 자격 및 지급 금액과 다를 수 있습니다"/);
+  assert.doesNotMatch(homeHtml, /<h2 id="support-title">받을 수 있는 지원금<\/h2>/);
+  assert.match(css, /\.support-summary\s*\{[^}]*grid-template-columns:\s*1fr;/);
+  assert.match(css, /\.support-item \+ \.support-item\s*\{[^}]*border-top:/);
+  assert.doesNotMatch(css, /\.support-item--candidate\s*\{[^}]*border-top:/);
 });
 
 test('rejects malformed HOME-01 data instead of rendering it as a real dashboard', () => {
