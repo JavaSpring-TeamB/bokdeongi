@@ -116,12 +116,12 @@ test('navigation collapses at its measured boundary and resets the open menu on 
   events.resize();
   assert.equal(header.classList.contains('is-nav-collapsed'), true);
 
-  // Simulated content widths exercise every requested viewport boundary.
-  linkWidth = 75;
+  // Simulated link widths reflect the restored 22.464px menu text.
+  linkWidth = 112.32;
   for (const viewport of [1920, 1440, 1280, 1024, 900, 768, 480, 375]) {
     availableWidth = Math.min(viewport - (viewport <= 520 ? 32 : 48), 1280);
     events.resize();
-    assert.equal(header.classList.contains('is-nav-collapsed'), viewport < 900, `${viewport}px`);
+    assert.equal(header.classList.contains('is-nav-collapsed'), viewport < 1280, `${viewport}px`);
   }
 });
 
@@ -132,9 +132,9 @@ test('desktop navigation uses available space and the collapsed menu stays besid
   assert.match(css, /\.site-header\.is-nav-collapsed \.site-nav \{[^}]*right: 0; width: min\(320px/);
 });
 
-test('desktop header text stays fixed while mobile menu text follows the page setting', () => {
+test('menu text keeps its original size and weight independently of the page setting', () => {
   assert.match(css, /\.site-header \{[^}]*font-size: 14px/);
-  assert.match(css, /\.site-nav__link \{[^}]*font-size: 15px/);
-  assert.match(css, /\.site-header\.is-nav-collapsed \.site-nav__link \{[^}]*font-size: calc\(15px \* var\(--font-scale\)\)/);
+  assert.match(css, /\.site-nav__link \{[^}]*font-size: 22\.464px; font-weight: 650/);
+  assert.doesNotMatch(css, /\.site-header\.is-nav-collapsed \.site-nav__link \{[^}]*font-size:/);
   assert.doesNotMatch(css, /--header-font-compensation/);
 });
