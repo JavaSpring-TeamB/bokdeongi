@@ -51,14 +51,30 @@ public class EligibilityService {
      */
     @Transactional
     public int judgeUser(long userId) {
+        long start = System.nanoTime();
         ProfileRow profile = store.loadProfile(userId, this::decryptSensitive).orElse(null);
         if (profile == null) {
             return 0;
         }
-        List<ResultRow> rows = batch.judgeAll(profile, store.loadActiveBenefits(), store.loadRulesOfActiveBenefits(),
-                store.loadRegionNames(), store.loadResults(userId), today(), now());
+        List<BenefitTarget> benefits = store.loadActiveBenefits();
+        var rules = store.loadRulesOfActiveBenefits();
+        var regions = store.loadRegionNames();
+        var existing = store.loadResults(userId);
+        long loaded = System.nanoTime();
+        List<ResultRow> rows = batch.judgeAll(profile, benefits, rules, regions, existing, today(), now());
+        long judged = System.nanoTime();
         store.saveResults(userId, rows);
+        long saved = System.nanoTime();
+        long updates = rows.stream().filter(ResultRow::exists).count();
+        // 시연·리허설에서 재판정이 얼마나 걸리는지 보려고 남긴다. 회원 번호와 건수·시간만 (개인정보 없음)
+        log.info("재판정 회원 {}: 공고 {}건 → 결과 {}건(새로 {}, 갱신 {}) · 읽기 {}ms, 판정 {}ms, 저장 {}ms, 합계 {}ms",
+                userId, benefits.size(), rows.size(), rows.size() - updates, updates, ms(start, loaded),
+                ms(loaded, judged), ms(judged, saved), ms(start, saved));
         return rows.size();
+    }
+
+    private static long ms(long from, long to) {
+        return (to - from) / 1_000_000;
     }
 
     /**
