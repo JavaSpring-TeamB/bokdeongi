@@ -9,6 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -34,6 +36,9 @@ import java.util.Set;
  * 2. 확인했지만 7일 이내 마감 → CLOSING_SOON (마감 7일 전 이후에 확인했으면 읽음)
  * 3. 최근 14일 안에 새로 해당돼서 확인까지 한 것 → NEW_ELIGIBLE 읽음 (알림창 기록용)
  * 이미 제출했거나 결과가 나온 혜택은 알리지 않는다.
+ *
+ * 시각 기준 (D-72): DB 시각(first_eligible_at, seen_at)은 UTC다. DB에 쓰거나 DB 시각과 비교하는 시각은 UTC로,
+ * 날짜 계산(D-day, 마감 7일 전 시작)만 한국 날짜로 한다. 응답의 occurredAt은 한국 시각(+09:00)으로 내려준다.
  */
 @Service
 public class NotificationService {
@@ -94,12 +99,12 @@ public class NotificationService {
                     .forEach(targets::add);
         }
 
-        return repository.markRead(userId, targets, LocalDateTime.now(clock));
+        return repository.markRead(userId, targets, nowUtc());
     }
 
     private List<Item> buildItems(long userId) {
-        LocalDate today = LocalDate.now(clock);
-        LocalDateTime recentFrom = LocalDateTime.now(clock).minusDays(RECENT_DAYS);
+        LocalDate today = LocalDate.now(clock); // 한국 날짜 (HomeClockConfig)
+        LocalDateTime recentFrom = nowUtc().minusDays(RECENT_DAYS);
 
         List<Item> items = new ArrayList<>();
         Set<Long> handled = new HashSet<>();
@@ -141,8 +146,8 @@ public class NotificationService {
             .thenComparing(Item::dDay, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(Item::benefitId);
 
-    private static Item item(NotificationType type, CandidateRow row, Integer dDay,
-                             boolean read, LocalDateTime occurredAt) {
+    private Item item(NotificationType type, CandidateRow row, Integer dDay,
+                      boolean read, LocalDateTime occurredAtUtc) {
         return new Item(
                 type.name() + "-" + row.benefitId(),
                 type,
@@ -151,7 +156,7 @@ public class NotificationService {
                 row.applyEnd(),
                 dDay,
                 read,
-                occurredAt
+                toKorea(occurredAtUtc)
         );
     }
 
@@ -168,10 +173,23 @@ public class NotificationService {
         return (int) ChronoUnit.DAYS.between(today, applyEnd);
     }
 
-    /** 마감 7일 전 이후에 확인했으면 마감 임박 알림을 읽은 것으로 본다 */
-    private static boolean closingRead(CandidateRow row) {
-        LocalDateTime windowStart = row.applyEnd().minusDays(CLOSING_SOON_DAYS).atStartOfDay();
-        return row.seenAt() != null && !row.seenAt().isBefore(windowStart);
+    /** 마감 7일 전(한국 날짜 0시) 이후에 확인했으면 마감 임박 알림을 읽은 것으로 본다. seen_at은 UTC */
+    private boolean closingRead(CandidateRow row) {
+        LocalDateTime windowStartUtc = row.applyEnd().minusDays(CLOSING_SOON_DAYS)
+                .atStartOfDay(clock.getZone())
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime();
+        return row.seenAt() != null && !row.seenAt().isBefore(windowStartUtc);
+    }
+
+    /** DB에 쓰거나 DB 시각과 비교할 지금 시각 (UTC, DATETIME(6) 정밀도) */
+    private LocalDateTime nowUtc() {
+        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    /** DB의 UTC 시각을 한국 시각으로 */
+    private OffsetDateTime toKorea(LocalDateTime utc) {
+        return utc == null ? null : utc.atOffset(ZoneOffset.UTC).atZoneSameInstant(clock.getZone()).toOffsetDateTime();
     }
 
     private static boolean isApplied(String appStatus) {

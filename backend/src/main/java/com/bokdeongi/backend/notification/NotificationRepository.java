@@ -14,6 +14,7 @@ import java.util.List;
  *
  * 새 테이블 없이 eligibility_results의 first_eligible_at(처음 해당된 시각)과
  * seen_at(확인한 시각)을 그대로 쓴다. seen_at은 HOME-02 확인 처리와 같은 칸이다.
+ * 두 칸 모두 UTC다 (D-72).
  */
 @Repository
 public class NotificationRepository {
@@ -85,7 +86,7 @@ public class NotificationRepository {
      *
      * @return 갱신된 행 수
      */
-    public int markRead(long userId, Collection<Long> benefitIds, LocalDateTime readAt) {
+    public int markRead(long userId, Collection<Long> benefitIds, LocalDateTime readAtUtc) {
         if (benefitIds.isEmpty()) {
             return 0;
         }
@@ -103,7 +104,7 @@ public class NotificationRepository {
         return jdbcTemplate.update(sql, new MapSqlParameterSource()
                 .addValue("userId", userId)
                 .addValue("benefitIds", benefitIds)
-                .addValue("readAt", readAt));
+                .addValue("readAt", readAtUtc));
     }
 
     /**

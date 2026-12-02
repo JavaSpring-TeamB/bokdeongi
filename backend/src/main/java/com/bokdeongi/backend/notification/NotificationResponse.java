@@ -1,7 +1,7 @@
 package com.bokdeongi.backend.notification;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
@@ -39,7 +39,7 @@ public record NotificationResponse(
      * @param applyEnd 신청 마감일, 없으면 null
      * @param dDay 마감까지 남은 일수 (0~7), 7일 넘게 남았거나 마감일이 없으면 null
      * @param read 읽음 여부
-     * @param occurredAt 알림이 생긴 시각 (신규 해당은 처음 해당된 시각), 없으면 null
+     * @param occurredAt 알림이 생긴 시각, 한국 시각(+09:00). 신규 해당은 처음 해당된 시각, 없으면 null
      */
     public record Item(
             String id,
@@ -49,7 +49,7 @@ public record NotificationResponse(
             LocalDate applyEnd,
             Integer dDay,
             boolean read,
-            LocalDateTime occurredAt
+            OffsetDateTime occurredAt
     ) {
     }
 }
