@@ -173,6 +173,7 @@ function isHomeSummaryResponse(payload) {
 
   const amount = payload.amountSummary;
   const applications = payload.applicationSummary;
+  const candidate = amount.candidateAmount;
   return isNullableFiniteNumber(amount.estimatedAmount)
     && isNullableFiniteNumber(amount.maxAmount)
     && isNullableFiniteNumber(amount.annualizedAmount)
@@ -180,6 +181,12 @@ function isHomeSummaryResponse(payload) {
     && Number.isInteger(amount.conditionalBenefitCount) && amount.conditionalBenefitCount >= 0
     && Number.isInteger(amount.unknownAmountCount)
     && typeof amount.duplicateExclusionApplied === 'boolean'
+    && (candidate === undefined || (candidate !== null && typeof candidate === 'object'
+      && isNullableFiniteNumber(candidate.amount)
+      && (candidate.amount === null || candidate.amount >= 0)
+      && Number.isInteger(candidate.includedCount) && candidate.includedCount >= 0
+      && Number.isInteger(candidate.excludedCount) && candidate.excludedCount >= 0
+      && typeof candidate.duplicateExclusionApplied === 'boolean'))
     && Number.isInteger(applications.inProgressCount)
     && Number.isInteger(applications.completedCount)
     && payload.closingSoon.every((item) => isBenefitItem(item)
@@ -231,16 +238,22 @@ function renderSupportSummary(data) {
     target.innerHTML = `<div class="dashboard-state dashboard-state--empty" role="status"><p>${profileStepLabel(data.profileStep)} 프로필을 완료하면 지원금을 확인할 수 있어요.</p><a class="btn btn-secondary" href="signup-profile.html">프로필 입력하기</a></div>`;
     return;
   }
+  if (data.eligibilityUpdating) {
+    target.innerHTML = '<div class="dashboard-state dashboard-state--loading" role="status"><p>지원금 산정 중</p></div>';
+    return;
+  }
 
   const amount = data.amountSummary;
-  const estimated = amount.estimatedAmount === null ? '산정 준비 중' : formatCurrency(amount.estimatedAmount);
-  const maximum = amount.maxAmount === null ? '산정 준비 중' : formatCurrency(amount.maxAmount);
   const conditional = amount.conditionalAmount === null ? '' : `<div class="support-item support-item--conditional"><div class="support-item__conditional-heading"><p class="support-item__label">조건 확인 필요 금액</p><span class="support-item__count">${amount.conditionalBenefitCount.toLocaleString('ko-KR')}건</span></div><p class="support-item__amount">${formatCurrency(amount.conditionalAmount)}</p><p class="support-item__conditional-note">실제 지급 조건 및 중복 수급 여부 확인이 필요한 참고 금액입니다.</p></div>`;
+  const candidate = amount.candidateAmount;
+  const candidateMarkup = candidate && typeof candidate.amount === 'number'
+    ? `<div class="support-item support-item--candidate"><p class="support-item__label">자동 추출 지원금 참고 금액</p><p class="support-item__amount">${formatCurrency(candidate.amount)}</p><p class="support-item__conditional-note">산정 포함 ${candidate.includedCount.toLocaleString('ko-KR')}건 · 산정 제외 ${candidate.excludedCount.toLocaleString('ko-KR')}건</p><p class="support-item__conditional-note">${candidate.duplicateExclusionApplied ? '중복 제한 적용' : '중복 제한 미적용'}</p><p class="support-item__conditional-note">공고문에서 자동 추출한 참고 금액으로, 실제 수급 자격 및 지급 금액과 다를 수 있습니다.</p></div>`
+    : '';
   const notes = [];
   if (amount.unknownAmountCount > 0) notes.push(`금액 정보 미확인 혜택 ${amount.unknownAmountCount}건`);
   if (amount.duplicateExclusionApplied) notes.push('중복 수급 제외 규칙을 반영했어요.');
   else notes.push('중복 수급 가능 여부는 혜택별로 확인해 주세요.');
-  target.innerHTML = `<div class="support-item"><p class="support-item__label">예상 수령액</p><p class="support-item__amount">${estimated}</p></div><div class="support-item"><p class="support-item__label">최대 수령액</p><p class="support-item__amount">${maximum}</p></div>${conditional}<p class="support-item__note">${escapeHtml(notes.join(' · '))}</p>`;
+  target.innerHTML = `${candidateMarkup}${conditional}<p class="support-item__note">${escapeHtml(notes.join(' · '))}</p>`;
 }
 
 function benefitLink(item, description) {
