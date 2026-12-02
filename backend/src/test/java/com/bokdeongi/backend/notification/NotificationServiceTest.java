@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.Collection;
 import java.util.List;
@@ -21,10 +22,11 @@ import static org.mockito.Mockito.*;
 class NotificationServiceTest {
 
     private static final long USER_ID = 137L;
-    // 2026-12-01 12:00 (서울)
-    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T03:00:00Z"), ZoneId.of("Asia/Seoul"));
+    // 지금 = 2026-12-01 12:00 (서울) = 2026-12-01 03:00 (UTC). DB 시각은 UTC (D-72)
+    private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T03:00:00Z"), KOREA);
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 1);
-    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 12, 0);
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 3, 0); // UTC
 
     private NotificationRepository repository;
     private NotificationService service;
@@ -63,7 +65,8 @@ class NotificationServiceTest {
         assertEquals(NotificationType.NEW_ELIGIBLE, first.type());
         assertNull(first.dDay());
         assertFalse(first.read());
-        assertEquals(NOW.minusMinutes(10), first.occurredAt());
+        // DB의 UTC 02:50 → 응답은 한국 시각 11:50+09:00
+        assertEquals(OffsetDateTime.parse("2026-12-01T11:50:00+09:00"), first.occurredAt());
 
         NotificationResponse.Item second = response.items().get(1);
         assertEquals(NotificationType.CLOSING_SOON, second.type());
@@ -105,6 +108,43 @@ class NotificationServiceTest {
         assertTrue(response.items().get(0).read());
         assertEquals(0, response.unreadCount());
         assertEquals(0, response.popup().closingSoonCount());
+    }
+
+    /**
+     * 마감 7일 전의 시작은 한국 날짜 0시다. seen_at(UTC)과 비교할 때 9시간을 맞춘다.
+     * 12/6 마감 → 11/29 00:00(서울) = 11/28 15:00(UTC)부터 확인한 것만 읽음.
+     */
+    @Test
+    void shouldCompareClosingWindowInUtc() {
+        LocalDate applyEnd = LocalDate.of(2026, 12, 6);
+        when(repository.findCandidates(USER_ID)).thenReturn(List.of(
+                row(1L, applyEnd, NOW.minusDays(30), LocalDateTime.of(2026, 11, 28, 16, 0), null), // 11/29 01:00 서울
+                row(2L, applyEnd, NOW.minusDays(30), LocalDateTime.of(2026, 11, 28, 14, 0), null)  // 11/28 23:00 서울
+        ));
+
+        NotificationResponse response = service.getNotifications(USER_ID);
+
+        assertEquals(2, response.items().size());
+        assertEquals(2L, response.items().get(0).benefitId());
+        assertFalse(response.items().get(0).read());
+        assertEquals(1L, response.items().get(1).benefitId());
+        assertTrue(response.items().get(1).read());
+    }
+
+    /**
+     * 최근 14일은 UTC 기준으로 센다. 첫 판정 기준도 UTC.
+     */
+    @Test
+    void shouldCountRecentDaysInUtc() {
+        when(repository.findCandidates(USER_ID)).thenReturn(List.of(
+                row(1L, null, LocalDateTime.of(2026, 11, 17, 3, 1), NOW.minusDays(1), null), // 14일 안
+                row(2L, null, LocalDateTime.of(2026, 11, 17, 2, 59), NOW.minusDays(1), null) // 14일 밖
+        ));
+
+        NotificationResponse response = service.getNotifications(USER_ID);
+
+        assertEquals(1, response.items().size());
+        assertEquals(1L, response.items().get(0).benefitId());
     }
 
     /**
@@ -207,7 +247,7 @@ class NotificationServiceTest {
 
         assertEquals(2, updated);
         verify(repository).markRead(eq(USER_ID), argThat((Collection<Long> ids) ->
-                ids.size() == 2 && ids.containsAll(List.of(7L, 9L))), eq(NOW));
+                ids.size() == 2 && ids.containsAll(List.of(7L, 9L))), eq(NOW)); // seen_at은 UTC
         verify(repository, never()).findCandidates(anyLong());
     }
 
