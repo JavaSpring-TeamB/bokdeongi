@@ -18,7 +18,7 @@ import java.util.List;
  * HOME-03 홈 신청 일정 캘린더 서비스.
  *
  * 관심·진행 중 혜택의 월별 일정을 조회하며,
- * 대상 혜택이 없는 경우 마감 임박 혜택을 대신 제공한다.
+ * 표시할 개인 일정이 없는 경우 마감 임박 혜택을 대신 제공한다.
  */
 @Service
 public class HomeCalendarService {
@@ -44,16 +44,20 @@ public class HomeCalendarService {
      */
     @Transactional(readOnly = true)
     public HomeCalendarResponse getCalendar(
-            long userId,
+            Long userId,
             int year,
             int month
     ) {
-        if (year < 1 || year > 9999) {
-            throw new IllegalArgumentException("올바른 연도를 입력해주세요.");
+        if (year <= 0) {
+            throw new IllegalArgumentException(
+                    "올바른 연도를 입력해주세요."
+            );
         }
 
         if (month < 1 || month > 12) {
-            throw new IllegalArgumentException("월은 1부터 12까지 입력해야 합니다.");
+            throw new IllegalArgumentException(
+                    "월은 1부터 12까지 입력해야 합니다."
+            );
         }
 
         YearMonth yearMonth = YearMonth.of(year, month);
@@ -63,74 +67,62 @@ public class HomeCalendarService {
         List<CalendarBenefitRow> benefits =
                 repository.findUserBenefits(userId);
 
-        boolean fallbackUsed = benefits.isEmpty();
+        List<CalendarEvent> events = new ArrayList<>();
 
-        if (fallbackUsed) {
-            LocalDate today = LocalDate.now(clock);
+        int alwaysCount = 0;
 
-            // 현재 월은 오늘 이후 마감 일정만 조회
-            LocalDate fallbackStartDate = startDate;
-
-            if (yearMonth.equals(YearMonth.from(today))) {
-                fallbackStartDate = today;
+        // 개인 혜택 일정 생성 및 상시 신청 건수 집계
+        for (CalendarBenefitRow benefit : benefits) {
+            if ("ALWAYS".equalsIgnoreCase(benefit.dateStatus())) {
+                alwaysCount++;
+                continue;
             }
 
-            benefits = repository.findUpcomingDeadlines(
-                    fallbackStartDate,
+            addBenefitEvents(
+                    events,
+                    benefit,
+                    startDate,
                     endDate
             );
         }
 
-        List<CalendarEvent> events = new ArrayList<>();
-        int alwaysCount = 0;
+        // 표시할 개인 일정이 없으면 대체 일정 조회
+        boolean fallbackUsed = events.isEmpty();
 
-        for (CalendarBenefitRow benefit : benefits) {
-            String dateStatus = benefit.dateStatus();
+        if (fallbackUsed) {
+            LocalDate today = LocalDate.now(clock);
+            LocalDate fallbackStartDate = startDate;
 
-            if ("NO_APPLICATION".equals(dateStatus)
-                    || "VARIES".equals(dateStatus)) {
-                continue;
+            // 현재 월은 오늘 이후 마감 일정만 조회
+            if (yearMonth.equals(YearMonth.from(today))) {
+                fallbackStartDate = today;
             }
 
-            if ("ALWAYS".equals(dateStatus)) {
-                if (!fallbackUsed) {
-                    alwaysCount++;
-                }
-                continue;
+            // 2순위: 사용자 적격 혜택 중 마감 임박 일정
+            List<CalendarBenefitRow> fallbackBenefits =
+                    repository.findEligibleUpcomingDeadlines(
+                            userId,
+                            fallbackStartDate,
+                            endDate
+                    );
+
+            // 3순위: 적격 마감 혜택이 없으면 전체 혜택 조회
+            if (fallbackBenefits.isEmpty()) {
+                fallbackBenefits =
+                        repository.findUpcomingDeadlines(
+                                fallbackStartDate,
+                                endDate
+                        );
             }
 
-            // 정상적으로 파싱된 일 단위 날짜만 캘린더에 표시한다.
-            if (!"PARSED".equalsIgnoreCase(dateStatus)
-                    || !"DAY".equalsIgnoreCase(benefit.datePrecision())) {
-                continue;
+            for (CalendarBenefitRow benefit : fallbackBenefits) {
+                addBenefitEvents(
+                        events,
+                        benefit,
+                        startDate,
+                        endDate
+                );
             }
-
-            addEvent(
-                    events,
-                    benefit,
-                    benefit.applyStart(),
-                    "APPLY_START",
-                    startDate,
-                    endDate
-            );
-
-            addEvent(
-                    events,
-                    benefit,
-                    benefit.applyEnd(),
-                    "APPLY_END",
-                    startDate,
-                    endDate
-            );
-
-            addEvent(
-                    events,
-                    benefit,
-                    benefit.resultDate(),
-                    "RESULT",
-                    startDate,
-                    endDate
-            );
         }
 
         events.sort(
@@ -145,6 +137,48 @@ public class HomeCalendarService {
                 events,
                 alwaysCount,
                 fallbackUsed
+        );
+    }
+
+    /**
+     * 정상적으로 파싱된 일 단위 혜택 일정을 추가한다.
+     */
+    private void addBenefitEvents(
+            List<CalendarEvent> events,
+            CalendarBenefitRow benefit,
+            LocalDate startDate,
+            LocalDate endDate
+    ) {
+        if (!"PARSED".equalsIgnoreCase(benefit.dateStatus())
+                || !"DAY".equalsIgnoreCase(benefit.datePrecision())) {
+            return;
+        }
+
+        addEvent(
+                events,
+                benefit,
+                benefit.applyStart(),
+                "APPLY_START",
+                startDate,
+                endDate
+        );
+
+        addEvent(
+                events,
+                benefit,
+                benefit.applyEnd(),
+                "APPLY_END",
+                startDate,
+                endDate
+        );
+
+        addEvent(
+                events,
+                benefit,
+                benefit.resultDate(),
+                "RESULT",
+                startDate,
+                endDate
         );
     }
 

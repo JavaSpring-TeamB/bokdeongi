@@ -104,4 +104,40 @@ public class HomeCalendarRepository {
             String datePrecision
     ) {
     }
+
+    /**
+     * 현재 사용자 프로필 기준 적격 혜택 중
+     * 마감 임박 혜택을 조회한다.
+     */
+    public List<CalendarBenefitRow> findEligibleUpcomingDeadlines(
+            long userId,
+            LocalDate startDate,
+            LocalDate endDate
+    ) {
+        String sql = """
+                SELECT b.id, b.title,
+                       b.apply_start, b.apply_end, b.result_date,
+                       b.date_status, b.date_precision
+                FROM eligibility_results er
+                JOIN users u ON u.id = er.user_id
+                JOIN benefits b ON b.id = er.benefit_id
+                WHERE er.user_id = ?
+                  AND er.profile_version = u.profile_version
+                  AND er.result = 'ELIGIBLE'
+                  AND b.status = 'ACTIVE'
+                  AND b.apply_end BETWEEN ? AND ?
+                  AND b.date_status = 'PARSED'
+                  AND b.date_precision = 'DAY'
+                ORDER BY b.apply_end ASC, b.id ASC
+                LIMIT 10
+                """;
+
+        return jdbcTemplate.query(
+                sql,
+                this::mapRow,
+                userId,
+                startDate,
+                endDate
+        );
+    }
 }
