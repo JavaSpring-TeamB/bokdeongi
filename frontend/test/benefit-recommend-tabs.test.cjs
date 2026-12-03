@@ -49,11 +49,16 @@ function payload(tab, counts, filters = { regions: ['부산광역시'], fields: 
 function ok(data) { return { ok: true, status: 200, async json() { return data; } }; }
 function settle() { return new Promise((resolve) => setImmediate(resolve)); }
 function params(url) { return new URL(url, 'https://example.test').searchParams; }
+function chips(page) {
+  return page.elements.get('[data-hashtag-list]').children.filter((child) => child.className === 'recommend-hashtag-chip');
+}
 
-function harness({ profile = { sidoName: '부산광역시' }, tags = [], reply } = {}) {
+function harness({ profile = { sidoName: '부산광역시' }, tags = [], reply, hashtagReply } = {}) {
   const elements = new Map();
   const requests = [];
   const domListeners = new Map();
+  const windowListeners = new Map();
+  let authenticationState = 'authenticated';
   const tabs = ['eligible', 'conditional', 'near-miss'].map((key) => {
     const element = new Element('button');
     element.dataset.statusTab = key;
@@ -86,18 +91,23 @@ function harness({ profile = { sidoName: '부산광역시' }, tags = [], reply }
   };
   const counts = { ELIGIBLE: 61, CONDITIONAL: 52, NEAR_MISS: 10 };
   const auth = {
-    getAuthenticationState() { return 'authenticated'; },
+    getAuthenticationState() { return authenticationState; },
     async getCsrfToken() { return { headerName: 'X-CSRF', token: 'test' }; },
     async authenticatedFetch(url, options) {
       requests.push({ url, options });
       if (url === '/api/me/profile') return ok(profile);
       if (url === '/api/me/profile/answers') return ok([]);
-      if (url === '/api/hashtags') return ok({ tags, untaggedCount: 0 });
+      if (url.startsWith('/api/benefits/recommended/hashtags')) {
+        return hashtagReply ? hashtagReply(url) : ok({ updating: false, tags });
+      }
       if (reply) return reply(url, options);
       return ok(payload(params(url).get('tab'), counts));
     }
   };
-  const window = { BokdeongiAuth: auth, addEventListener() {}, setTimeout };
+  const window = {
+    BokdeongiAuth: auth, setTimeout,
+    addEventListener(name, listener) { windowListeners.set(name, listener); }
+  };
   const instrumented = source.replace(/\}\)\(\);\s*$/, `
     createCard = () => document.createElement('article');
     globalThis.__hooks = { queryState, activateTab, loadSelectedTab, loadProfileRegionDefault,
@@ -109,7 +119,13 @@ function harness({ profile = { sidoName: '부산광역시' }, tags = [], reply }
     elements, requests, hooks: context.__hooks,
     select: (key) => elements.get(`[data-filter="${key}"]`),
     recommended: () => requests.filter((request) => request.url.startsWith('/api/benefits/recommended?')),
-    enter() { domListeners.get('DOMContentLoaded')(); }
+    hashtags: () => requests.filter((request) => request.url.startsWith('/api/benefits/recommended/hashtags')),
+    enter() { domListeners.get('DOMContentLoaded')(); },
+    authEvent(status, accountChanged = false) {
+      authenticationState = status;
+      windowListeners.get('bokdeongi:auth-state-change')({ detail: { status, accountChanged } });
+    },
+    pageShow(persisted = true) { windowListeners.get('pageshow')({ persisted }); }
   };
 }
 
@@ -120,6 +136,8 @@ test('initial profile region is shown and sent; a fresh page applies it again', 
     await settle();
     assert.equal(page.select('region').value, '부산광역시');
     assert.equal(params(page.recommended()[0].url).get('region'), '부산광역시');
+    assert.equal(params(page.hashtags()[0].url).get('region'), '부산광역시');
+    assert.equal(page.hashtags().length, 1);
     assert.equal(page.elements.get('[data-tab-count="eligible"]').textContent, '(61)');
   }
   const withoutRegion = harness({ profile: { sidoName: null } });
@@ -127,6 +145,7 @@ test('initial profile region is shown and sent; a fresh page applies it again', 
   await settle();
   assert.equal(withoutRegion.select('region').value, '');
   assert.equal(params(withoutRegion.recommended()[0].url).has('region'), false);
+  assert.equal(params(withoutRegion.hashtags()[0].url).has('region'), false);
 });
 
 test('tab cycle preserves region, field, hashtag, sort and response counts', async () => {
@@ -183,7 +202,7 @@ test('manual region and field changes survive tabs, including all regions', asyn
 });
 
 test('region, field and clicked hashtag remain combined across tabs', async () => {
-  const page = harness({ tags: [{ name: '청년', category: '대상', description: '', count: 300 }] });
+  const page = harness({ tags: [{ name: '청년', eligibleCount: 2, conditionalCount: 1, totalCount: 3 }] });
   page.hooks.setupFilters();
   await page.hooks.loadProfileRegionDefault();
   await page.hooks.loadHashtags();
@@ -203,6 +222,9 @@ test('region, field and clicked hashtag remain combined across tabs', async () =
     assert.equal(query.get('field'), '주거');
     assert.equal(query.get('hashtag'), '청년');
   }
+  assert.equal(page.hashtags().length, 2);
+  assert.equal(params(page.hashtags()[1].url).get('field'), '주거');
+  assert.equal(params(page.hashtags()[1].url).has('hashtag'), false);
   assert.equal(page.elements.get('[data-hashtag-list]').children[0].attributes.get('aria-pressed'), 'true');
 });
 
@@ -293,4 +315,187 @@ test('saving an additional answer refreshes counts with the current filters', as
   assert.equal(params(page.recommended().at(-1).url).get('tab'), 'CONDITIONAL');
   assert.equal(page.elements.get('[data-tab-count="eligible"]').textContent, '(62)');
   assert.equal(page.elements.get('[data-tab-count="conditional"]').textContent, '(51)');
+  assert.equal(page.hashtags().length, 2);
+});
+
+test('personal totals show 29 plus 2 as 31; zero tags remain clickable in near-miss', async () => {
+  const page = harness({ tags: [
+    { name: '주거', eligibleCount: 29, conditionalCount: 2, totalCount: 31 },
+    { name: '교통', eligibleCount: 0, conditionalCount: 0, totalCount: 0 }
+  ] });
+  page.enter();
+  await settle();
+  assert.deepEqual(chips(page).map((chip) => chip.textContent), ['#주거 31', '#교통']);
+  assert.equal(chips(page)[0].attributes.get('aria-label'), '#주거, 나의 맞춤 혜택 31건');
+  chips(page)[1].dispatch('click');
+  await settle();
+  page.hooks.activateTab('near-miss');
+  await settle();
+  assert.equal(params(page.recommended().at(-1).url).get('hashtag'), '교통');
+  assert.equal(params(page.recommended().at(-1).url).get('tab'), 'NEAR_MISS');
+  assert.equal(chips(page)[1].attributes.get('aria-pressed'), 'true');
+  assert.equal(page.hashtags().length, 1);
+});
+
+test('region and field refresh counts; tab, hashtag, sort and page do not', async () => {
+  const page = harness({ tags: [{ name: '주거', eligibleCount: 1, conditionalCount: 1, totalCount: 2 }] });
+  page.enter();
+  await settle();
+  page.select('region').append(Object.assign(new Element('option'), { value: '서울특별시' }));
+  page.select('region').value = '서울특별시';
+  page.select('region').dispatch('change');
+  await settle();
+  page.select('category').value = '주거';
+  page.select('category').dispatch('change');
+  await settle();
+  assert.equal(page.hashtags().length, 3);
+  assert.deepEqual([...params(page.hashtags().at(-1).url).entries()], [
+    ['region', '서울특별시'], ['field', '주거']
+  ]);
+  const countRequests = page.hashtags().length;
+  page.hooks.activateTab('conditional');
+  await settle();
+  chips(page)[0].dispatch('click');
+  await settle();
+  chips(page)[0].dispatch('click');
+  await settle();
+  page.select('sort').value = 'amount';
+  page.select('sort').dispatch('change');
+  await settle();
+  page.hooks.movePage(1);
+  await settle();
+  assert.equal(page.hashtags().length, countRequests);
+  assert.equal(chips(page)[0].textContent, '#주거 2');
+  page.select('region').value = '';
+  page.select('region').dispatch('change');
+  await settle();
+  page.select('category').value = '';
+  page.select('category').dispatch('change');
+  await settle();
+  assert.deepEqual([...params(page.hashtags().at(-1).url).entries()], []);
+});
+
+test('duplicate requests are skipped and an older filter response cannot overwrite newer counts', async () => {
+  const pending = new Map();
+  const page = harness({ hashtagReply: (url) => new Promise((resolve) => pending.set(url, resolve)) });
+  const first = page.hooks.loadHashtags();
+  await page.hooks.loadHashtags();
+  assert.equal(page.hashtags().length, 1);
+  page.hooks.queryState.region = '부산광역시';
+  const second = page.hooks.loadHashtags();
+  const newer = page.hashtags().at(-1).url;
+  pending.get(newer)(ok({ updating: false, tags: [
+    { name: '주거', eligibleCount: 1, conditionalCount: 0, totalCount: 1 }
+  ] }));
+  await second;
+  pending.get(page.hashtags()[0].url)(ok({ updating: false, tags: [
+    { name: '주거', eligibleCount: 99, conditionalCount: 0, totalCount: 99 }
+  ] }));
+  await first;
+  assert.equal(chips(page)[0].textContent, '#주거 1');
+  assert.equal(page.hashtags().length, 2);
+});
+
+test('updating hides provisional numbers and manual refresh loads finalized counts', async () => {
+  let updating = true;
+  const page = harness({
+    hashtagReply: () => ok({ updating, tags: [{ name: '주거', eligibleCount: 29, conditionalCount: 2, totalCount: 31 }] }),
+    reply: (url) => ok({ ...payload(params(url).get('tab'),
+      { ELIGIBLE: 1, CONDITIONAL: 1, NEAR_MISS: 0 }), updating })
+  });
+  page.enter();
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거');
+  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /다시 확인/);
+  updating = false;
+  page.elements.get('[data-recommend-update-status]').children[1].dispatch('click');
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거 31');
+  assert.equal(page.hashtags().length, 2);
+});
+
+test('loading, failure, malformed data and empty tags are distinct from a known zero', async () => {
+  let resolveFirst;
+  let outcome = () => new Promise((resolve) => { resolveFirst = resolve; });
+  const page = harness({ hashtagReply: () => outcome() });
+  const first = page.hooks.loadHashtags();
+  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /불러오는 중/);
+  resolveFirst({ ok: false, status: 503 });
+  await first;
+  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /불러오지 못했어요/);
+  assert.equal(chips(page).length, 0);
+  outcome = () => ok({ updating: false, tags: [
+    { name: '주거', eligibleCount: 1, conditionalCount: 1, totalCount: 99 }
+  ] });
+  await page.hooks.loadHashtags({ force: true });
+  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /응답을 확인하지 못했어요/);
+  outcome = () => ok({ updating: false, tags: [] });
+  await page.hooks.loadHashtags({ force: true });
+  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /사용할 수 있는 해시태그가 없어요/);
+});
+
+test('logout clears personal counts and an old account response cannot overwrite a new account', async () => {
+  let firstResolve;
+  let nextAccount = false;
+  const page = harness({ hashtagReply: () => nextAccount
+    ? ok({ updating: false, tags: [{ name: '새 계정', eligibleCount: 1, conditionalCount: 0, totalCount: 1 }] })
+    : new Promise((resolve) => { firstResolve = resolve; }) });
+  page.enter();
+  await settle();
+  assert.equal(page.hashtags().length, 1);
+  page.authEvent('unauthenticated');
+  assert.equal(page.elements.get('.recommend-hashtags').hidden, true);
+  assert.equal(page.elements.get('[data-hashtag-list]').children.length, 0);
+  nextAccount = true;
+  page.authEvent('authenticated', true);
+  await settle();
+  firstResolve(ok({ updating: false, tags: [
+    { name: '옛 계정', eligibleCount: 99, conditionalCount: 0, totalCount: 99 }
+  ] }));
+  await settle();
+  assert.deepEqual(chips(page).map((chip) => chip.textContent), ['#새 계정 1']);
+  assert.equal(page.hashtags().length, 2);
+});
+
+test('returning from a profile page refreshes the profile region and personal counts', async () => {
+  const profile = { sidoName: '부산광역시' };
+  const page = harness({ profile, tags: [{ name: '주거', eligibleCount: 1, conditionalCount: 0, totalCount: 1 }] });
+  page.enter();
+  await settle();
+  profile.sidoName = '서울특별시';
+  page.pageShow();
+  await settle();
+  assert.equal(page.select('region').value, '서울특별시');
+  assert.equal(params(page.hashtags().at(-1).url).get('region'), '서울특별시');
+  assert.equal(params(page.recommended().at(-1).url).get('region'), '서울특별시');
+  assert.equal(page.hashtags().length, 2);
+});
+
+test('answer save invalidates a same-filter count request that started before the answer', async () => {
+  let resolveOld;
+  let calls = 0;
+  const page = harness({
+    hashtagReply: () => ++calls === 1
+      ? new Promise((resolve) => { resolveOld = resolve; })
+      : ok({ updating: false, tags: [
+        { name: '주거', eligibleCount: 2, conditionalCount: 1, totalCount: 3 }
+      ] }),
+    reply: (url) => url === '/api/me/answers'
+      ? ok({ answers: { housing_check: 'Y' }, benefit: null })
+      : ok(payload(params(url).get('tab'), { ELIGIBLE: 2, CONDITIONAL: 1, NEAR_MISS: 0 }))
+  });
+  page.enter();
+  await settle();
+  page.hooks.activateTab('conditional');
+  await settle();
+  const item = { benefitId: 17, checks: [{ type: 'QUESTION', questionKey: 'housing_check', text: '해당하나요?' }] };
+  page.hooks.questionSelections.set('17:housing_check:0', 'Y');
+  await page.hooks.submitSelectedAnswers(item, 0, { status: new Element(), update() {} });
+  await settle();
+  resolveOld(ok({ updating: false, tags: [
+    { name: '주거', eligibleCount: 90, conditionalCount: 0, totalCount: 90 }
+  ] }));
+  await settle();
+  assert.equal(page.hashtags().length, 2);
+  assert.equal(chips(page)[0].textContent, '#주거 3');
 });

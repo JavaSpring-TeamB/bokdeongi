@@ -49,7 +49,9 @@
     let pageRecoveryScope = null;
     let latestHashtagRequestId = 0;
     let hashtagLoadState = 'idle';
+    let hashtagRequestKey = null;
     let hashtagOptions = [];
+    let recommendationUpdating = false;
     const questionSelections = new Map();
     const submittingBenefitIds = new Set();
     const savedAnswersByKey = new Map();
@@ -278,7 +280,7 @@
         return true;
     }
 
-    async function loadProfileRegionDefault() {
+    async function loadProfileRegionDefault(options = {}) {
         const auth = window.BokdeongiAuth;
         if (!auth || auth.getAuthenticationState() !== 'authenticated') return false;
 
@@ -296,7 +298,10 @@
         } finally {
             if (requestId === latestProfileRegionRequestId) {
                 profileRegionSyncPending = false;
-                if (!regionFilterTouched) loadSelectedTab();
+                if (!regionFilterTouched) {
+                    loadHashtags({ force: options.forceHashtags, invalidate: options.forceHashtags });
+                    loadSelectedTab();
+                }
             }
         }
     }
@@ -312,6 +317,7 @@
     function clearHashtagUi() {
         latestHashtagRequestId += 1;
         hashtagLoadState = 'idle';
+        hashtagRequestKey = null;
         hashtagOptions = [];
         queryState.hashtag = '';
         hashtagList().replaceChildren();
@@ -320,24 +326,29 @@
 
     function parseHashtagPayload(payload) {
         if (!isRecord(payload) || !Array.isArray(payload.tags)
-            || !Number.isSafeInteger(payload.untaggedCount) || payload.untaggedCount < 0) {
+            || typeof payload.updating !== 'boolean') {
             return null;
         }
         const names = new Set();
         const tags = [];
         for (const tag of payload.tags) {
             if (!isRecord(tag) || typeof tag.name !== 'string' || !tag.name.trim()
-                || !Number.isSafeInteger(tag.count) || tag.count < 0
-                || (tag.category !== null && tag.category !== undefined && typeof tag.category !== 'string')
-                || (tag.description !== null && tag.description !== undefined && typeof tag.description !== 'string')) {
+                || !Number.isSafeInteger(tag.eligibleCount) || tag.eligibleCount < 0
+                || !Number.isSafeInteger(tag.conditionalCount) || tag.conditionalCount < 0
+                || !Number.isSafeInteger(tag.totalCount) || tag.totalCount < 0
+                || tag.totalCount !== tag.eligibleCount + tag.conditionalCount) {
                 return null;
             }
             const name = tag.name.trim();
             if (names.has(name)) return null;
             names.add(name);
-            tags.push({ name, category: text(tag.category), description: text(tag.description), count: tag.count });
+            tags.push({ name, totalCount: tag.totalCount });
         }
         return tags;
+    }
+
+    function hashtagFilterKey(state) {
+        return [state.region, state.field].join('|');
     }
 
     function renderHashtagMessage(message, options = {}) {
@@ -354,7 +365,7 @@
             const retry = document.createElement('button');
             retry.type = 'button';
             retry.className = 'bk-btn bk-btn--secondary bk-btn--sm';
-            retry.textContent = '다시 시도';
+            retry.textContent = options.retryLabel || '다시 시도';
             retry.addEventListener('click', () => loadHashtags({ force: true }));
             fragment.append(retry);
         }
@@ -366,20 +377,39 @@
         const list = hashtagList();
         section.hidden = false;
         if (!hashtagOptions.length) {
-            renderHashtagMessage('현재 사용할 수 있는 해시태그가 없어요.');
+            if (hashtagLoadState === 'updating') {
+                renderHashtagMessage('맞춤 혜택을 다시 확인하고 있어요. 집계가 완료되면 숫자를 확인할 수 있어요.', {
+                    retry: true, retryLabel: '다시 확인'
+                });
+            } else {
+                renderHashtagMessage('현재 사용할 수 있는 해시태그가 없어요.');
+            }
             return;
         }
 
         const fragment = document.createDocumentFragment();
+        if (hashtagLoadState === 'updating') {
+            const message = document.createElement('p');
+            message.className = 'recommend-hashtag-message';
+            message.setAttribute('role', 'status');
+            message.textContent = '맞춤 혜택을 다시 확인하고 있어요. 집계가 완료되면 숫자를 확인할 수 있어요.';
+            fragment.append(message);
+            const refresh = document.createElement('button');
+            refresh.type = 'button';
+            refresh.className = 'bk-btn bk-btn--secondary bk-btn--sm';
+            refresh.textContent = '다시 확인';
+            refresh.addEventListener('click', () => loadHashtags({ force: true }));
+            fragment.append(refresh);
+        }
         hashtagOptions.forEach((tag) => {
             const button = document.createElement('button');
             const selected = queryState.hashtag === tag.name;
+            const showCount = hashtagLoadState === 'ready' && tag.totalCount > 0;
             button.type = 'button';
             button.className = 'recommend-hashtag-chip';
             button.setAttribute('aria-pressed', String(selected));
-            button.setAttribute('aria-label', '#' + tag.name + ', 전체 신청 가능 혜택 ' + tag.count + '건');
-            if (tag.description) button.title = tag.description;
-            button.textContent = '#' + tag.name + ' ' + tag.count;
+            button.setAttribute('aria-label', '#' + tag.name + (showCount ? ', 나의 맞춤 혜택 ' + tag.totalCount + '건' : ''));
+            button.textContent = '#' + tag.name + (showCount ? ' ' + tag.totalCount : '');
             button.addEventListener('click', () => selectHashtag(tag.name));
             fragment.append(button);
         });
@@ -403,14 +433,25 @@
 
     async function loadHashtags(options = {}) {
         if (!window.BokdeongiAuth || window.BokdeongiAuth.getAuthenticationState() !== 'authenticated') return;
-        if (hashtagLoadState === 'loading' || (hashtagLoadState === 'ready' && !options.force)) return;
+        if (profileRegionSyncPending && !regionFilterTouched) return;
+        const requestedKey = hashtagFilterKey(queryState);
+        if (hashtagRequestKey === requestedKey
+            && !options.invalidate
+            && (hashtagLoadState === 'loading' || (hashtagLoadState === 'ready' && !options.force))) return;
 
         const requestId = ++latestHashtagRequestId;
+        hashtagRequestKey = requestedKey;
         hashtagLoadState = 'loading';
         renderHashtagMessage('해시태그를 불러오는 중이에요.');
         try {
-            const response = await window.BokdeongiAuth.authenticatedFetch('/api/hashtags');
+            const parameters = new URLSearchParams();
+            if (queryState.region) parameters.set('region', queryState.region);
+            if (queryState.field) parameters.set('field', queryState.field);
+            const response = await window.BokdeongiAuth.authenticatedFetch(
+                '/api/benefits/recommended/hashtags' + (parameters.size ? '?' + parameters : '')
+            );
             if (requestId !== latestHashtagRequestId
+                || requestedKey !== hashtagFilterKey(queryState)
                 || window.BokdeongiAuth.getAuthenticationState() !== 'authenticated') return;
             if (response.status === 401) return;
             if (!response.ok) {
@@ -428,17 +469,18 @@
                 return;
             }
             const tags = parseHashtagPayload(payload);
-            if (requestId !== latestHashtagRequestId) return;
+            if (requestId !== latestHashtagRequestId || requestedKey !== hashtagFilterKey(queryState)) return;
             if (!tags) {
                 hashtagLoadState = 'failed';
                 renderHashtagMessage('해시태그 목록 응답을 확인하지 못했어요. 다시 시도해 주세요.', { role: 'alert', retry: true });
                 return;
             }
             hashtagOptions = tags;
-            hashtagLoadState = 'ready';
+            hashtagLoadState = payload.updating ? 'updating' : 'ready';
             renderHashtagOptions();
         } catch (error) {
-            if (requestId !== latestHashtagRequestId || (error && error.type === 'unauthenticated')) return;
+            if (requestId !== latestHashtagRequestId || requestedKey !== hashtagFilterKey(queryState)
+                || (error && error.type === 'unauthenticated')) return;
             hashtagLoadState = 'failed';
             renderHashtagMessage('해시태그를 불러오지 못했어요. 네트워크 상태를 확인하고 다시 시도해 주세요.', {
                 role: 'alert', retry: true
@@ -873,6 +915,7 @@
 
             latestRequestId += 1;
             loadingRequestKey = null;
+            loadHashtags({ force: true, invalidate: true });
             loadSelectedTab({ quiet: true });
         } catch (error) {
             if (error && error.type === 'unauthenticated') {
@@ -1122,6 +1165,7 @@
         loadSelectedTab({
             quiet: true,
             preserveOnError: true,
+            refreshHashtags: true,
             onError(errorMessage) {
                 message.setAttribute('role', 'alert');
                 message.textContent = errorMessage;
@@ -1249,7 +1293,16 @@
                 }
                 return;
             }
+            const wasUpdating = recommendationUpdating;
+            recommendationUpdating = payload.updating;
             renderRecommendations(payload, requestedTab, responseInfo);
+            if (payload.updating && hashtagLoadState === 'ready') {
+                hashtagLoadState = 'updating';
+                renderHashtagOptions();
+            }
+            if (options.refreshHashtags || (!payload.updating && (wasUpdating || hashtagLoadState === 'updating'))) {
+                loadHashtags({ force: true, invalidate: true });
+            }
         } catch (error) {
             if (requestId !== latestRequestId || requestedKey !== requestKey(queryState)) return;
             if (error && error.type === 'unauthenticated') {
@@ -1274,12 +1327,14 @@
             queryState.region = event.target.value;
             queryState.page = 0;
             pageRecoveryScope = null;
+            loadHashtags();
             loadSelectedTab();
         });
         filterSelect('category').addEventListener('change', (event) => {
             queryState.field = event.target.value;
             queryState.page = 0;
             pageRecoveryScope = null;
+            loadHashtags();
             loadSelectedTab();
         });
         filterSelect('sort').addEventListener('change', (event) => {
@@ -1317,14 +1372,31 @@
     function handleAuthenticationState(event) {
         const status = event.detail && event.detail.status;
         if (status === 'authenticated') {
+            if (event.detail && event.detail.accountChanged) {
+                latestRequestId += 1;
+                loadingRequestKey = null;
+                latestProfileRegionRequestId += 1;
+                profileRegionSyncPending = false;
+                regionFilterTouched = false;
+                queryState.region = '';
+                queryState.field = '';
+                queryState.page = 0;
+                recommendationUpdating = false;
+                clearHashtagUi();
+                filterSelect('region').value = '';
+                filterSelect('category').value = '';
+            }
             loadSavedAnswers();
-            loadHashtags();
             void loadProfileRegionDefault();
         } else if (status === 'checking') {
             showState('로그인 정보를 확인하고 있어요.');
         } else {
             latestRequestId += 1;
             loadingRequestKey = null;
+            latestProfileRegionRequestId += 1;
+            profileRegionSyncPending = false;
+            regionFilterTouched = false;
+            recommendationUpdating = false;
             latestAnswerLoadRequestId += 1;
             savedAnswersByKey.clear();
             answerLoadState = 'idle';
@@ -1340,6 +1412,17 @@
         setupFilters();
         setupTabs();
         window.addEventListener('bokdeongi:auth-state-change', handleAuthenticationState);
+        window.addEventListener('pageshow', (event) => {
+            if (!event.persisted || window.BokdeongiAuth?.getAuthenticationState() !== 'authenticated') return;
+            latestRequestId += 1;
+            loadingRequestKey = null;
+            if (regionFilterTouched) {
+                loadHashtags({ force: true, invalidate: true });
+                loadSelectedTab();
+            } else {
+                void loadProfileRegionDefault({ forceHashtags: true });
+            }
+        });
 
         if (!window.BokdeongiAuth) {
             showState('인증 정보를 준비하지 못했어요. 페이지를 새로고침해 주세요.', { role: 'alert', retry: true });
@@ -1349,7 +1432,6 @@
         const status = window.BokdeongiAuth.getAuthenticationState();
         if (status === 'authenticated') {
             loadSavedAnswers();
-            loadHashtags();
             void loadProfileRegionDefault();
         } else if (status === 'checking') {
             showState('로그인 정보를 확인하고 있어요.');
