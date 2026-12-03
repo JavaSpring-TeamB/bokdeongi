@@ -16,6 +16,7 @@ function createHarness({ profileResponse, profileRequest } = {}) {
   };
   const document = {
     addEventListener() {},
+    createElement() { return { value: '', textContent: '' }; },
     querySelector(selector) {
       const match = selector.match(/^\[data-filter="(region|category|sort)"\]$/);
       return match ? selects[match[1]] : null;
@@ -59,6 +60,7 @@ function createSelect(options = []) {
     disabled: false,
     addEventListener(type, listener) { listeners.set(type, listener); },
     setAttribute() {},
+    append(option) { this.options.push(option); },
     dispatch(type, target = this) { listeners.get(type)?.({ target }); }
   };
 }
@@ -76,6 +78,7 @@ test('defaults the region filter from the profile sidoName, not its regionCode',
 
   assert.equal(harness.hooks.queryState.region, '부산광역시');
   assert.equal(harness.selects.region.value, '부산광역시');
+  assert.equal(harness.selects.region.options.some((option) => option.value === '부산광역시'), true);
   assert.equal(harness.calls.filter((call) => call.type === 'fetch')[0].url, '/api/me/profile');
   assert.equal(harness.calls.find((call) => call.type === 'recommend').state.region, '부산광역시');
 });

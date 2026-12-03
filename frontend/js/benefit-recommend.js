@@ -235,14 +235,15 @@
         all.value = '';
         all.textContent = allLabel;
         fragment.append(all);
-        values.forEach((value) => {
+        const options = selectedValue && !values.includes(selectedValue) ? [...values, selectedValue] : values;
+        options.forEach((value) => {
             const option = document.createElement('option');
             option.value = value;
             option.textContent = value;
             fragment.append(option);
         });
         select.replaceChildren(fragment);
-        select.value = values.includes(selectedValue) ? selectedValue : '';
+        select.value = selectedValue || '';
         return select.value;
     }
 
@@ -267,9 +268,13 @@
         queryState.page = 0;
         pageRecoveryScope = null;
         const select = filterSelect('region');
-        if (Array.from(select.options || []).some((option) => option.value === region)) {
-            select.value = region;
+        if (!Array.from(select.options || []).some((option) => option.value === region)) {
+            const option = document.createElement('option');
+            option.value = region;
+            option.textContent = region;
+            select.append(option);
         }
+        select.value = region;
         return true;
     }
 
@@ -294,13 +299,6 @@
                 if (!regionFilterTouched) loadSelectedTab();
             }
         }
-    }
-
-    function resetTabFilters() {
-        queryState.region = '';
-        queryState.field = '';
-        filterSelect('region').value = '';
-        filterSelect('category').value = '';
     }
 
     function hashtagSection() {
@@ -1267,7 +1265,6 @@
     function activateTab(tabKey) {
         if (!Object.hasOwn(TABS, tabKey) || tabKey === selectedTabKey()) return;
         setActiveTab(tabKey);
-        resetTabFilters();
         loadSelectedTab();
     }
 
