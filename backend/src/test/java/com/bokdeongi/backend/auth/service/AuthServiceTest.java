@@ -47,6 +47,10 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.BadCredentialsException;
 
+import com.bokdeongi.backend.auth.dto.response.KakaoSignupResult;
+import com.bokdeongi.backend.auth.dto.response.LoginResponse;
+import com.bokdeongi.backend.auth.dto.response.LoginResult;
+
 class AuthServiceTest {
 
     private UserRepository userRepository;
@@ -1006,5 +1010,116 @@ class AuthServiceTest {
 
         verify(userConsentRepository, never())
                 .save(any(UserConsent.class));
+    }
+
+    @Test
+    void shouldSignupAndLoginKakaoUser() {
+        AuthService service = spy(authService);
+
+        KakaoSignupRequest request =
+                mock(KakaoSignupRequest.class);
+
+        HttpServletRequest httpRequest =
+                mock(HttpServletRequest.class);
+
+        SignupResponse signupResponse = new SignupResponse(
+                1L,
+                "kakao@example.com",
+                "카카오 회원가입이 완료되었습니다."
+        );
+
+        LoginResult loginResult = new LoginResult(
+                new LoginResponse(
+                        "test-access-token",
+                        "Bearer",
+                        1800L
+                ),
+                "test-refresh-token"
+        );
+
+        doReturn(signupResponse)
+                .when(service)
+                .kakaoSignup(request, httpRequest);
+
+        doReturn(loginResult)
+                .when(service)
+                .issueTokens(1L);
+
+        KakaoSignupResult result =
+                service.kakaoSignupAndLogin(request, httpRequest);
+
+        assertEquals(signupResponse, result.signupResponse());
+        assertEquals(loginResult, result.loginResult());
+
+        // 회원가입 이후 토큰을 발급하는지 확인
+        var ordered = inOrder(service);
+
+        ordered.verify(service)
+                .kakaoSignup(request, httpRequest);
+
+        ordered.verify(service)
+                .issueTokens(1L);
+    }
+
+    @Test
+    void shouldNotIssueTokensWhenKakaoSignupFails() {
+        AuthService service = spy(authService);
+
+        KakaoSignupRequest request =
+                mock(KakaoSignupRequest.class);
+
+        HttpServletRequest httpRequest =
+                mock(HttpServletRequest.class);
+
+        doThrow(new IllegalArgumentException("회원가입 실패"))
+                .when(service)
+                .kakaoSignup(request, httpRequest);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.kakaoSignupAndLogin(
+                        request, httpRequest
+                )
+        );
+
+        // 회원가입 실패 시 토큰 발급 금지
+        verify(service, never()).issueTokens(anyLong());
+    }
+
+    @Test
+    void shouldThrowExceptionWhenKakaoTokenIssueFails() {
+        AuthService service = spy(authService);
+
+        KakaoSignupRequest request =
+                mock(KakaoSignupRequest.class);
+
+        HttpServletRequest httpRequest =
+                mock(HttpServletRequest.class);
+
+        SignupResponse signupResponse = new SignupResponse(
+                1L,
+                "kakao@example.com",
+                "카카오 회원가입이 완료되었습니다."
+        );
+
+        doReturn(signupResponse)
+                .when(service)
+                .kakaoSignup(request, httpRequest);
+
+        doThrow(new IllegalStateException("토큰 발급 실패"))
+                .when(service)
+                .issueTokens(1L);
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> service.kakaoSignupAndLogin(
+                        request, httpRequest
+                )
+        );
+
+        assertEquals("토큰 발급 실패", exception.getMessage());
+
+        verify(service).kakaoSignup(request, httpRequest);
+        verify(service).issueTokens(1L);
     }
 }
