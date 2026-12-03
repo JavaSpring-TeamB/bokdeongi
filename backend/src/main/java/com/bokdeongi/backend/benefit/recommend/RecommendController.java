@@ -39,6 +39,31 @@ public class RecommendController {
         return ResponseEntity.ok(service.recommended(userId(authentication), tab, region, field, hashtag, sort, page, size));
     }
 
+    /**
+     * 맞춤 혜택 해시태그별 해당·조건부 혜택 건수 조회.
+     */
+    @Operation(
+            summary = "맞춤 혜택 해시태그별 건수 조회",
+            description = "로그인 사용자의 해당·조건부 혜택을 해시태그별로 집계한다. "
+                    + "지역·분야 필터만 반영하며, 아깝게 탈락 혜택은 제외한다. "
+                    + "0건인 해시태그와 자격 재판정 진행 여부도 반환한다."
+    )
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/recommended/hashtags")
+    public ResponseEntity<RecommendHashtagResponse> recommendedHashtags(
+            Authentication authentication,
+            @RequestParam(required = false) String region,
+            @RequestParam(required = false) String field
+    ) {
+        return ResponseEntity.ok(
+                service.hashtagCounts(
+                        userId(authentication),
+                        region,
+                        field
+                )
+        );
+    }
+
     public static long userId(Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다.");

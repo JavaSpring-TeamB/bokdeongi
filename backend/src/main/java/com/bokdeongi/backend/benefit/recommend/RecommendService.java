@@ -6,6 +6,9 @@ import com.bokdeongi.backend.benefit.recommend.RecommendQuery.Freshness;
 import com.bokdeongi.backend.benefit.recommend.RecommendResponse.Filters;
 import com.bokdeongi.backend.benefit.recommend.RecommendResponse.Item;
 import com.bokdeongi.backend.eligibility.service.EligibilityService;
+import com.bokdeongi.backend.benefit.recommend.RecommendQuery.HashtagRow;
+import com.bokdeongi.backend.benefit.recommend.RecommendHashtagResponse.HashtagCount;
+import java.util.LinkedHashSet;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -68,6 +71,81 @@ public class RecommendService {
         return new RecommendResponse(tab.name(), sort.name(), page, size, total,
                 (int) ((total + size - 1) / size), countView, updating,
                 new Filters(options.regions(), options.fields()), items);
+    }
+
+    /**
+     * 로그인 사용자의 맞춤 혜택 해시태그별 건수를 조회한다.
+     *
+     * 지역·분야 필터만 반영하며, 해당·조건부 혜택만 집계한다.
+     * 활성 해시태그는 집계 결과가 0건이어도 반환한다.
+     */
+    public RecommendHashtagResponse hashtagCounts(
+            long userId,
+            String region,
+            String field
+    ) {
+        Filter filter = new Filter(
+                blankToNull(region),
+                blankToNull(field),
+                null
+        );
+
+        // 기존 맞춤 혜택 조회와 동일한 자격 판정 정책 적용
+        Freshness fresh = query.freshness(userId);
+
+        if (fresh.resultCount() == 0) {
+            eligibility.judgeUser(userId);
+            fresh = query.freshness(userId);
+        }
+
+        boolean updating =
+                fresh.oldestResultVersion() != null
+                        && fresh.oldestResultVersion() < fresh.profileVersion();
+
+        // 활성 해시태그 전체를 0건으로 초기화
+        Map<String, Long> eligibleCounts = new LinkedHashMap<>();
+        Map<String, Long> conditionalCounts = new LinkedHashMap<>();
+
+        for (String name : query.hashtagNames()) {
+            eligibleCounts.put(name, 0L);
+            conditionalCounts.put(name, 0L);
+        }
+
+        // 해당·조건부 혜택의 해시태그별 건수 집계
+        for (HashtagRow row : query.hashtagRows(userId, filter)) {
+
+            // 동일 혜택 내 중복 해시태그 제거
+            var hashtags = new LinkedHashSet<>(
+                    RecommendView.hashtags(row.hashtags())
+            );
+
+            for (String name : hashtags) {
+
+                // 활성 해시태그 사전에 없는 값은 제외
+                if (!eligibleCounts.containsKey(name)) {
+                    continue;
+                }
+
+                if ("ELIGIBLE".equals(row.result())) {
+                    eligibleCounts.merge(name, 1L, Long::sum);
+                } else if ("CONDITIONAL".equals(row.result())) {
+                    conditionalCounts.merge(name, 1L, Long::sum);
+                }
+            }
+        }
+
+        // 해시태그 사전 순서대로 응답 생성
+        List<HashtagCount> tags = new ArrayList<>();
+
+        for (String name : eligibleCounts.keySet()) {
+            tags.add(new HashtagCount(
+                    name,
+                    eligibleCounts.get(name),
+                    conditionalCounts.get(name)
+            ));
+        }
+
+        return new RecommendHashtagResponse(updating, tags);
     }
 
     private static String blankToNull(String value) {
