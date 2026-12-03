@@ -108,8 +108,11 @@
     const status = event.detail?.status;
     if (status === 'checking') { close(); cancelWaiting(); }
     else if (status === 'unauthenticated' || status === 'error' || event.detail?.accountChanged) {
-      close(); cancelWaiting(); shownInMemory = false;
-      try { sessionStorage.removeItem(shownKey); } catch { /* 저장소 접근 불가 */ }
+      close(); cancelWaiting();
+      if (!event.detail?.preserveNotificationHistory) {
+        shownInMemory = false;
+        try { sessionStorage.removeItem(shownKey); } catch { /* 저장소 접근 불가 */ }
+      }
     }
   });
   window.addEventListener('pagehide', cancelWaiting);

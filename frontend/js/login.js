@@ -83,7 +83,7 @@ async function requestLogin(email, password) {
 }
 
 function showLoginError(error) {
-    if (window.BokdeongiAuth) window.BokdeongiAuth.clearAuthentication();
+    if (window.BokdeongiAuth) window.BokdeongiAuth.clearAuthentication(true);
     clearPassword();
     if (!(error instanceof LoginHttpError)) { setMessage('로그인 처리 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.'); return; }
     if (error.request === 'configuration') { setMessage('인증 서버 설정을 확인해 주세요.'); return; }
@@ -135,7 +135,7 @@ function setupLoginForm() {
         const password = $('#login-password').value;
         isSubmitting = true;
         setSubmitting(true);
-        if (window.BokdeongiAuth) window.BokdeongiAuth.clearAuthentication();
+        if (window.BokdeongiAuth) window.BokdeongiAuth.clearAuthentication(true);
         try {
             await requestLogin(email, password);
             window.location.assign('index.html');

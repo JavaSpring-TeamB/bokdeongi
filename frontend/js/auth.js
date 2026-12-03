@@ -32,10 +32,10 @@
     return url.toString();
   }
 
-  function setAuthenticationState(status, accountChanged = false) {
+  function setAuthenticationState(status, accountChanged = false, preserveNotificationHistory = false) {
     if (!AUTH_STATES.has(status)) return;
     authenticationState = status;
-    if (status === 'unauthenticated' || status === 'error' || accountChanged) {
+    if ((status === 'unauthenticated' || status === 'error' || accountChanged) && !preserveNotificationHistory) {
       try { sessionStorage.removeItem('bokdeongi-notification-modal-shown'); } catch { /* 저장소 접근 불가 */ }
     }
     if (status !== 'authenticated') {
@@ -43,7 +43,9 @@
       profileNameRequestId += 1;
     }
     renderHeaderAuthentication();
-    window.dispatchEvent(new CustomEvent('bokdeongi:auth-state-change', { detail: { status, accountChanged } }));
+    window.dispatchEvent(new CustomEvent('bokdeongi:auth-state-change', {
+      detail: { status, accountChanged, preserveNotificationHistory }
+    }));
     if (status === 'authenticated') loadHeaderAccountName();
   }
 
@@ -358,12 +360,12 @@
       setAuthenticationState('authenticated', true);
       return true;
     },
-    clearAuthentication() {
+    clearAuthentication(preserveNotificationHistory = false) {
       authenticationGeneration += 1;
       logoutPending = false;
       headerMessage = null;
       clearAuthentication();
-      setAuthenticationState('unauthenticated');
+      setAuthenticationState('unauthenticated', false, preserveNotificationHistory);
     },
     refreshAuthentication,
     authenticatedFetch,

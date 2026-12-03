@@ -46,9 +46,9 @@ function harness({ storage = new Map(), provider = true, otherDialogs = [], init
     succeed(counts, nextItems = items) { Object.assign(state, { popup: counts, items: nextItems, unreadCount: nextItems.length,
       initialized: true, loading: false, error: null }); subscriber(); },
     fail() { Object.assign(state, { initialized: true, loading: false, error: new Error('offline') }); subscriber(); },
-    auth(status, accountChanged = false) {
+    auth(status, accountChanged = false, preserveNotificationHistory = false) {
       if (status === 'unauthenticated' || status === 'error' || accountChanged) Object.assign(state, { initialized: false, popup: null, items: [] });
-      events.get('bokdeongi:auth-state-change')({ detail: { status, accountChanged } });
+      events.get('bokdeongi:auth-state-change')({ detail: { status, accountChanged, preserveNotificationHistory } });
     },
     pagehide() { events.get('pagehide')(); },
     get openCalls() { return openCalls; }, get loadCalls() { return loadCalls; } };
@@ -131,6 +131,17 @@ test('logout clears history and data; a new login uses the new server counts', (
   assert.equal(h.dialog.open, false);
   assert.equal(h.storage.has(shownKey), false);
   h.succeed(popup(1, 0));
+  assert.equal(h.dialog.open, true);
+});
+
+test('a login attempt closes the popup while preserving history until success', () => {
+  const h = harness(); h.succeed(popup(1, 0));
+  h.auth('unauthenticated', false, true);
+  assert.equal(h.dialog.open, false);
+  assert.equal(h.storage.get(shownKey), 'shown');
+  h.auth('authenticated'); h.succeed(popup(1, 0));
+  assert.equal(h.dialog.open, false);
+  h.auth('authenticated', true); h.succeed(popup(1, 0));
   assert.equal(h.dialog.open, true);
 });
 
