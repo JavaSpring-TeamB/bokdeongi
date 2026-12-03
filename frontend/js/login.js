@@ -2,19 +2,6 @@ const $ = (selector) => document.querySelector(selector);
 let isSubmitting = false;
 let isKakaoLoginStarting = false;
 const PASSWORD_CHANGE_NOTICE_STORAGE_KEY = 'bokdeongi-authentication-notice';
-const NOTIFICATION_LOGIN_ENTRY_KEY = 'bokdeongi-notification-login-entry';
-
-function recordNotificationLoginEntry(method) {
-    try {
-        sessionStorage.setItem(NOTIFICATION_LOGIN_ENTRY_KEY, JSON.stringify({
-            method, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, createdAt: Date.now()
-        }));
-    } catch { /* 저장소를 사용할 수 없으면 자동 팝업을 건너뛴다. */ }
-}
-
-function clearNotificationLoginEntry() {
-    try { sessionStorage.removeItem(NOTIFICATION_LOGIN_ENTRY_KEY); } catch { /* 저장소 접근 불가 */ }
-}
 
 class LoginHttpError extends Error {
     constructor(status, code, request) {
@@ -96,7 +83,7 @@ async function requestLogin(email, password) {
 }
 
 function showLoginError(error) {
-    if (window.BokdeongiAuth) window.BokdeongiAuth.clearAuthentication();
+    if (window.BokdeongiAuth) window.BokdeongiAuth.clearAuthentication(true);
     clearPassword();
     if (!(error instanceof LoginHttpError)) { setMessage('로그인 처리 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.'); return; }
     if (error.request === 'configuration') { setMessage('인증 서버 설정을 확인해 주세요.'); return; }
@@ -129,11 +116,9 @@ function startKakaoLogin() {
 
     isKakaoLoginStarting = true;
     setKakaoLoginStarting(true);
-    recordNotificationLoginEntry('kakao');
     try {
         window.location.assign(authorizationUrl);
     } catch {
-        clearNotificationLoginEntry();
         isKakaoLoginStarting = false;
         setKakaoLoginStarting(false);
         setMessage('카카오 로그인을 시작하지 못했습니다. 다시 시도해 주세요.');
@@ -150,13 +135,11 @@ function setupLoginForm() {
         const password = $('#login-password').value;
         isSubmitting = true;
         setSubmitting(true);
-        if (window.BokdeongiAuth) window.BokdeongiAuth.clearAuthentication();
+        if (window.BokdeongiAuth) window.BokdeongiAuth.clearAuthentication(true);
         try {
             await requestLogin(email, password);
-            recordNotificationLoginEntry('email');
             window.location.assign('index.html');
         } catch (error) {
-            clearNotificationLoginEntry();
             showLoginError(error);
         } finally {
             isSubmitting = false;

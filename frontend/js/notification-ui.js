@@ -164,7 +164,7 @@
     if (!authenticated) { closePanel(); filter = 'all'; busy = false; activeId = null; }
     render();
     if (authenticated !== wasAuthenticated) window.dispatchEvent(new Event('resize'));
-    if (authenticated && !wasAuthenticated && store.hasProvider() && !store.getState().initialized) void store.load();
+    if (authenticated && store.hasProvider() && !store.getState().initialized) void store.load();
   }
   function init() {
     if (initialized) return;

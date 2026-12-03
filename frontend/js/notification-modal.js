@@ -1,4 +1,4 @@
-/* Home announcement. Production callers must provide a verified entry context. */
+/* Home announcement driven by the shared notification snapshot. */
 (() => {
   const store = window.BokdeongiNotifications?.store;
   const dialog = document.querySelector('#notification-modal');
@@ -6,43 +6,39 @@
   const title = document.querySelector('#notification-modal-title');
   const description = document.querySelector('#notification-modal-description');
   const summary = document.querySelector('#notification-modal-summary');
-  let authStatus = window.BokdeongiAuth?.getAuthenticationState() || 'checking';
-  let home = { ready: false, profileCompleted: false, eligibilityUpdating: false, onboarding: false };
-  let entry = null;
+  const shownKey = 'bokdeongi-notification-modal-shown';
   let lastOpener = null;
-  const shownInMemory = new Set();
+  let shownInMemory = false;
+  const waitingDialogs = new Map();
   const node = (tag, className, value) => {
     const result = document.createElement(tag);
     if (className) result.className = className;
     if (value !== undefined) result.textContent = value;
     return result;
   };
-  const validIdentity = (value) => typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
-  function setEntryContext(value) {
-    if (!value || ![value.userId, value.loginSessionId].every(validIdentity)
-      || value.loginJustCompleted !== true) {
-      entry = null;
-      return false;
-    }
-    entry = { userId: value.userId, loginSessionId: value.loginSessionId };
-    tryShow();
-    return true;
+  function wasShown() {
+    if (shownInMemory) return true;
+    try { return sessionStorage.getItem(shownKey) === 'shown'; } catch { return false; }
   }
-  function updateHomeState(value) {
-    home = { ready: value?.ready === true, profileCompleted: value?.profileCompleted === true,
-      eligibilityUpdating: value?.eligibilityUpdating === true, onboarding: value?.onboarding === true };
-    tryShow();
+  function rememberShown() {
+    shownInMemory = true;
+    try { sessionStorage.setItem(shownKey, 'shown'); } catch { /* Memory still prevents repeats on this page. */ }
   }
-  function storageKey() {
-    return 'bokdeongi-notification-modal:' + JSON.stringify([entry.userId, entry.loginSessionId]);
+  function cancelWaiting() {
+    waitingDialogs.forEach((listener, other) => other.removeEventListener('close', listener));
+    waitingDialogs.clear();
   }
-  function wasShown(key) {
-    if (shownInMemory.has(key)) return true;
-    try { return sessionStorage.getItem(key) === 'shown'; } catch { return false; }
-  }
-  function rememberShown(key) {
-    shownInMemory.add(key);
-    try { sessionStorage.setItem(key, 'shown'); } catch { /* Memory still prevents repeats on this page. */ }
+  function waitForDialogs(dialogs) {
+    dialogs.forEach((other) => {
+      if (other === dialog || waitingDialogs.has(other)) return;
+      const onClose = () => {
+        other.removeEventListener('close', onClose);
+        waitingDialogs.delete(other);
+        queueMicrotask(tryShow);
+      };
+      waitingDialogs.set(other, onClose);
+      other.addEventListener('close', onClose);
+    });
   }
   function summaryCard(type, itemCount, items) {
     if (!itemCount) return null;
@@ -61,18 +57,25 @@
   }
   function close() { if (dialog.open) dialog.close(); }
   function tryShow() {
-    if (!entry || authStatus !== 'authenticated' || !home.ready || !home.profileCompleted
-      || home.eligibilityUpdating || home.onboarding || !store.hasProvider() || dialog.open
-      || document.querySelector('dialog[open]')) return false;
+    if (!store.hasProvider()) { cancelWaiting(); return false; }
+    if (dialog.open) return false;
     const state = store.getState();
-    if (!state.initialized || state.loading || state.error) return false;
-    if (!state.popup) return false;
-    const items = state.items.filter((item) => !item.read);
+    if (!state.initialized || state.loading || state.error || !state.popup) {
+      cancelWaiting();
+      return false;
+    }
     const newCount = state.popup.newEligibleCount;
     const deadlineCount = state.popup.closingSoonCount;
-    if (!newCount && !deadlineCount) return false;
-    const key = storageKey();
-    if (wasShown(key)) return false;
+    if (!Number.isSafeInteger(newCount) || newCount < 0
+      || !Number.isSafeInteger(deadlineCount) || deadlineCount < 0
+      || newCount + deadlineCount <= 0 || wasShown()) {
+      cancelWaiting();
+      return false;
+    }
+    const otherDialogs = [...document.querySelectorAll('dialog[open]')].filter((other) => other !== dialog);
+    if (otherDialogs.length) { waitForDialogs(otherDialogs); return false; }
+    cancelWaiting();
+    const items = state.items.filter((item) => !item.read);
     const newItems = items.filter((item) => item.type === 'NEW_ELIGIBLE');
     const deadlineItems = items.filter((item) => item.type === 'CLOSING_SOON');
     title.textContent = newCount ? '새로운 맞춤 혜택이 있어요!' : '마감이 가까운 혜택이 있어요!';
@@ -80,7 +83,7 @@
     summary.replaceChildren(...[summaryCard('NEW_ELIGIBLE', newCount, newItems), summaryCard('CLOSING_SOON', deadlineCount, deadlineItems)].filter(Boolean));
     lastOpener = typeof document.activeElement?.focus === 'function' ? document.activeElement : null;
     try { dialog.showModal(); } catch { return false; }
-    rememberShown(key);
+    rememberShown();
     return true;
   }
   function viewBenefits() {
@@ -89,13 +92,10 @@
   }
   function localPreview(mode = 'both') {
     const mock = window.BokdeongiNotificationMock;
-    if (!mock?.allowed() || authStatus !== 'authenticated') return false;
+    if (!mock?.allowed()) return false;
     const types = mode === 'new' ? ['NEW_ELIGIBLE'] : mode === 'deadline' ? ['DEADLINE_SOON'] : null;
     const options = mode === 'empty' ? { empty: true } : mode === 'error' ? { failList: true } : { types };
     store.setProvider(mock.createMockProvider(options));
-    const batchId = `preview-${mode}-${Date.now()}`;
-    home = { ready: true, profileCompleted: true, eligibilityUpdating: false, onboarding: false };
-    entry = { userId: 'local-preview', loginSessionId: batchId };
     void store.load();
     return true;
   }
@@ -105,11 +105,18 @@
   });
   dialog.addEventListener('close', () => { lastOpener?.focus(); lastOpener = null; });
   window.addEventListener('bokdeongi:auth-state-change', (event) => {
-    authStatus = event.detail?.status || 'error';
-    if (authStatus === 'checking') close();
-    else if (authStatus === 'unauthenticated' || authStatus === 'error') { close(); entry = null; }
-    else if (authStatus === 'authenticated') tryShow();
+    const status = event.detail?.status;
+    if (status === 'checking') { close(); cancelWaiting(); }
+    else if (status === 'unauthenticated' || status === 'error' || event.detail?.accountChanged) {
+      close(); cancelWaiting();
+      if (!event.detail?.preserveNotificationHistory) {
+        shownInMemory = false;
+        try { sessionStorage.removeItem(shownKey); } catch { /* 저장소 접근 불가 */ }
+      }
+    }
   });
+  window.addEventListener('pagehide', cancelWaiting);
   store.subscribe(() => { tryShow(); });
-  window.BokdeongiNotificationModal = Object.freeze({ setEntryContext, updateHomeState, tryShow, close, preview: localPreview });
+  tryShow();
+  window.BokdeongiNotificationModal = Object.freeze({ tryShow, close, preview: localPreview });
 })();
