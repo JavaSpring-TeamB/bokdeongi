@@ -514,7 +514,7 @@ function getSchedulesForDate(dateKey) { return calendarState.events.filter((even
 function calendarEventInfo(eventType) {
   return {
     APPLY_START: { label: '신청 시작', tone: 'start' },
-    APPLY_END: { label: '신청 마감', tone: 'deadline' },
+    APPLY_END: { label: '신청 마감일', tone: 'deadline' },
     RESULT: { label: '결과 발표', tone: 'result' }
   }[eventType] || { label: '일정', tone: 'start' };
 }

@@ -672,7 +672,7 @@ test('renders server calendar event types, dates and real benefit detail links',
   api.calendarState.selectedDate = '2026-11-12';
   api.renderCalendar();
   assert.match(dom.days.innerHTML, /class="calendar-date[^\"]*has-event--deadline"[^>]*data-calendar-date="2026-11-12"/);
-  assert.match(dom.scheduleList.innerHTML, /신청 마감/);
+  assert.match(dom.scheduleList.innerHTML, /class="schedule-item__type">신청 마감일<\/span>/);
   assert.match(dom.scheduleList.innerHTML, /benefit-detail\.html\?id=52/);
   api.calendarState.selectedDate = '2026-11-19';
   api.renderCalendar();
