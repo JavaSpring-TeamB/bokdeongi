@@ -15,7 +15,7 @@ import org.springframework.stereotype.Repository;
 /**
  * 맞춤 혜택 목록 조회 (BEN-01). 판정 결과(eligibility_results)와 공고(benefits)를 묶어 탭·필터·정렬·페이지로 읽는다.
  *
- * <p>목록에서 빼는 공고: 신청 기간이 지났거나 API에서 사라진 공고(status가 ACTIVE가 아님, D-85),
+ * 목록에서 빼는 공고: 신청 기간이 지났거나 API에서 사라진 공고(status가 ACTIVE가 아님, D-85),
  * 시설·기업 대상(target_scope = CORP, D-49·D-87). 정렬·탭 SQL 조각은 enum의 고정 문자열이고 값은 모두 ? 로 넘긴다.
  */
 @Repository
@@ -123,6 +123,71 @@ public class RecommendQuery {
     }
 
     public record FilterOptions(List<String> regions, List<String> fields) {
+    }
+
+    /**
+     * 해시태그 집계에 필요한 혜택별 판정 결과와 해시태그.
+     */
+    public record HashtagRow(
+            long benefitId,
+            String result,
+            String hashtags
+    ) {
+    }
+
+    /**
+     * 활성화된 전체 해시태그 이름을 사전 순서대로 조회한다.
+     * 집계 결과가 0건인 해시태그도 응답에 포함하기 위해 사용한다.
+     */
+    public List<String> hashtagNames() {
+        return jdbc.query(
+                """
+                SELECT name
+                FROM hashtags
+                WHERE active = TRUE
+                ORDER BY sort_order, id
+                """,
+                (rs, n) -> rs.getString("name")
+        );
+    }
+
+    /**
+     * 로그인 사용자의 해당·조건부 혜택에 대한
+     * 해시태그 집계용 데이터를 조회한다.
+     *
+     * 지역·분야 필터만 적용하며,
+     * 탭·해시태그·정렬·페이지 조건은 적용하지 않는다.
+     */
+    public List<HashtagRow> hashtagRows(
+            long userId,
+            Filter filter
+    ) {
+        List<Object> args = new ArrayList<>();
+        args.add(userId);
+
+        // 지역·분야 필터만 적용
+        Filter countFilter = new Filter(
+                filter.region(),
+                filter.field(),
+                null
+        );
+
+        String sql = """
+                SELECT DISTINCT b.id, e.result, b.hashtags
+                """
+                + FROM
+                + " AND e.result IN ('ELIGIBLE', 'CONDITIONAL')"
+                + filterSql(countFilter, args);
+
+        return jdbc.query(
+                sql,
+                (rs, n) -> new HashtagRow(
+                        rs.getLong("id"),
+                        rs.getString("result"),
+                        rs.getString("hashtags")
+                ),
+                args.toArray()
+        );
     }
 
     /** 회원의 현재 프로필 버전과, 저장된 판정 결과 중 가장 오래된 버전·건수 ('업데이트 중' 표시용) */
