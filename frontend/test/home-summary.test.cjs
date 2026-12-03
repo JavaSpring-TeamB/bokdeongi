@@ -8,6 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'home.js'), 'utf
 const homeHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 function hooks(elements = {}, DateType = Date) {
+  const listeners = {};
   const window = {
     location: { search: '', protocol: 'http:', hostname: 'localhost' },
     addEventListener() {},
@@ -15,14 +16,14 @@ function hooks(elements = {}, DateType = Date) {
   };
   const document = {
     documentElement: { dataset: {} },
-    addEventListener() {},
+    addEventListener(type, listener) { listeners[type] = listener; },
     querySelector: (selector) => elements[selector] || null,
     querySelectorAll: (selector) => elements[`all:${selector}`] || []
   };
   const context = { window, document, URLSearchParams, Date: DateType, Number, String, Array, Object, Error, Promise, console };
   vm.createContext(context);
-  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderSupportSummary, renderBenefitSummary, renderWeeklySummary, renderHome, renderApplications, loadHomeSummary, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, setAuthenticationStatus, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
-  return context.__testHooks;
+  vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderSupportSummary, renderBenefitSummary, renderWeeklySummary, renderHome, renderApplications, loadHomeSummary, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, loadHomeActivity, setAuthenticationStatus, bindEvents, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
+  return { ...context.__testHooks, listeners };
 }
 
 function dateAt(instant) {
@@ -483,7 +484,7 @@ test('renders HOME-02 counts, period, and linked newly eligible benefits from se
   api.homeSummaryState.data = validSummary();
   api.renderWeeklySummary(validActivity(), 'ready');
   assert.equal(period.textContent, '2026.11.23 – 2026.11.29');
-  assert.match(weekly.innerHTML, /이번 주 새로 해당/);
+  assert.match(weekly.innerHTML, /<span>이번 주<\/span><span>새로 해당<\/span>/);
   assert.match(weekly.innerHTML, />2건</);
   assert.match(weekly.innerHTML, />1건</);
   assert.match(weekly.innerHTML, />3건</);
@@ -491,10 +492,11 @@ test('renders HOME-02 counts, period, and linked newly eligible benefits from se
   assert.match(weekly.innerHTML, /&fromHomeActivity=1/);
   assert.match(weekly.innerHTML, /청년 월세 지원/);
   assert.match(weekly.innerHTML, /아직 확인하지 않은 해당 혜택/);
-  assert.doesNotMatch(weekly.innerHTML, /<span>새로 해당<\/span>|미확인 혜택 1건 · 현재 1건 표시/);
+  assert.doesNotMatch(weekly.innerHTML, /미확인 혜택 1건 · 현재 1건 표시/);
   assert.match(weekly.innerHTML, /맞춤 혜택 더 보기/);
   assert.match(weekly.innerHTML, /data-weekly-detail="closingSoon"/);
-  assert.doesNotMatch(weekly.innerHTML, /data-weekly-detail="newEligible"|data-weekly-detail="changed"/);
+  assert.match(weekly.innerHTML, /data-weekly-detail="new"/);
+  assert.match(weekly.innerHTML, /data-weekly-detail="changed"/);
 });
 
 test('renders the actual empty state when HOME-02 has no unseen eligible benefits', () => {
@@ -515,7 +517,7 @@ test('limits the unseen eligible list to the actual 0, 1, and 4 item response si
     const markup = api.weeklyActivityMarkup(payload);
     assert.equal((markup.match(/class="benefit-summary__link weekly-new-benefit"/g) || []).length, size);
     assert.doesNotMatch(markup, /data-weekly-more/);
-    assert.doesNotMatch(markup, /미확인 혜택 \d+건 · 현재 \d+건 표시|<span>새로 해당<\/span>/);
+    assert.doesNotMatch(markup, /미확인 혜택 \d+건 · 현재 \d+건 표시/);
   }
 });
 
@@ -532,7 +534,7 @@ test('selects at most four unseen benefits without the removed controls', () => 
   const first = [...weekly.innerHTML.matchAll(/benefit-detail\.html\?id=(\d+)/g)].map((match) => match[1]);
   assert.equal(first.length, 4);
   assert.equal(new Set(first).size, 4);
-  assert.doesNotMatch(weekly.innerHTML, /미확인 혜택 278건 · 현재 4건 표시|data-weekly-more|<span>새로 해당<\/span>/);
+  assert.doesNotMatch(weekly.innerHTML, /미확인 혜택 278건 · 현재 4건 표시|data-weekly-more/);
   assert.match(weekly.innerHTML, /href="benefit-recommend\.html">맞춤 혜택 더 보기<\/a>/);
   assert.match(weekly.innerHTML, />300건</);
 });
@@ -563,7 +565,56 @@ test('shows a deadline-specific empty state for a zero server count', () => {
   payload.weeklySummary.closingSoonCount = 0;
   api.weeklyActivityMarkup(payload);
   api.weeklyViewState.activeDetail = 'closingSoon';
-  assert.match(api.weeklyActivityMarkup(payload), /7일 이내 마감되는 해당 혜택이 없어요/);
+  assert.match(api.weeklyActivityMarkup(payload), /7일 이내 신청이 마감되는 혜택이 없어요/);
+});
+
+test('switches all weekly cards in both directions, including repeated clicks and zero counts', () => {
+  const weekly = { innerHTML: '' };
+  const api = hooks({ '#weekly-summary': weekly, '#weekly-period': { textContent: '' } });
+  const payload = validActivity();
+  payload.weeklySummary.closingSoonCount = 0;
+  payload.weeklySummary.changedBenefitCount = 0;
+  api.authState.status = 'authenticated';
+  api.homeActivityState.data = payload;
+  api.homeActivityState.status = 'ready';
+  api.bindEvents();
+  assert.equal(typeof api.listeners.click, 'function');
+  const select = (detail) => {
+    api.listeners.click({ target: { closest: (selector) => selector === '[data-weekly-detail]' ? { dataset: { weeklyDetail: detail } } : null } });
+    assert.equal(api.weeklyViewState.activeDetail, detail);
+    assert.equal((weekly.innerHTML.match(/class="weekly-item[^\"]* is-current"/g) || []).length, 1);
+    assert.match(weekly.innerHTML, new RegExp(`data-weekly-detail="${detail}" aria-pressed="true"`));
+  };
+  api.renderWeeklySummary(payload, 'ready');
+  assert.match(weekly.innerHTML, /benefit-detail\.html\?id=17&fromHomeActivity=1/);
+  select('closingSoon');
+  assert.match(weekly.innerHTML, /7일 이내 신청이 마감되는 혜택이 없어요/);
+  assert.doesNotMatch(weekly.innerHTML, /benefit-detail\.html|맞춤 혜택 더 보기/);
+  select('changed');
+  assert.match(weekly.innerHTML, /이번 주 변경된 공고가 없어요/);
+  select('changed');
+  select('closingSoon');
+  select('new');
+  assert.match(weekly.innerHTML, /benefit-detail\.html\?id=17&fromHomeActivity=1/);
+  assert.match(weekly.innerHTML, /맞춤 혜택 더 보기/);
+});
+
+test('distinguishes zero counts from unavailable weekly detail lists', () => {
+  const api = hooks();
+  const payload = validActivity();
+  payload.weeklySummary.newEligibleCount = 0;
+  payload.newEligibleBenefits = [];
+  assert.match(api.weeklyActivityMarkup(payload), /이번 주 새로 해당된 혜택이 없어요/);
+  payload.weeklySummary.newEligibleCount = 1;
+  assert.match(api.weeklyActivityMarkup(payload), /아직 확인하지 않은 해당 혜택이 없어요/);
+  api.weeklyViewState.activeDetail = 'closingSoon';
+  assert.match(api.weeklyActivityMarkup(payload), /마감 상세 목록을 불러올 수 없어요/);
+  payload.weeklySummary.closingSoonCount = 0;
+  assert.match(api.weeklyActivityMarkup(payload), /7일 이내 신청이 마감되는 혜택이 없어요/);
+  api.weeklyViewState.activeDetail = 'changed';
+  assert.match(api.weeklyActivityMarkup(payload), /변경 공고 상세 목록은 제공되지 않아요/);
+  payload.weeklySummary.changedBenefitCount = 0;
+  assert.match(api.weeklyActivityMarkup(payload), /이번 주 변경된 공고가 없어요/);
 });
 
 test('renders HOME-02 checking, unauthenticated, and failed-authentication states', () => {
@@ -672,7 +723,7 @@ test('renders server calendar event types, dates and real benefit detail links',
   api.calendarState.selectedDate = '2026-11-12';
   api.renderCalendar();
   assert.match(dom.days.innerHTML, /class="calendar-date[^\"]*has-event--deadline"[^>]*data-calendar-date="2026-11-12"/);
-  assert.match(dom.scheduleList.innerHTML, /신청 마감/);
+  assert.match(dom.scheduleList.innerHTML, /class="schedule-item__type">신청 마감일<\/span>/);
   assert.match(dom.scheduleList.innerHTML, /benefit-detail\.html\?id=52/);
   api.calendarState.selectedDate = '2026-11-19';
   api.renderCalendar();

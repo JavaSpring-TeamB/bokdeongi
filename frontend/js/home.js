@@ -349,20 +349,16 @@ function weeklyActivityMarkup(data) {
     weeklyViewState.visibleIds = chooseWeeklyBenefits(data.newEligibleBenefits).map((item) => String(item.benefitId));
     weeklyViewState.activeDetail = 'new';
   }
-  const summaryData = homeSummaryState.status === 'ready' ? homeSummaryState.data : null;
-  const canShowClosingDetails = summaryData && summaryData.profileCompleted
-    && !summaryData.eligibilityUpdating && Array.isArray(summaryData.closingSoon);
-  const deadlineCard = canShowClosingDetails
-    ? `<button class="weekly-item weekly-item--deadline${weeklyViewState.activeDetail === 'closingSoon' ? ' is-current' : ''}" type="button" data-weekly-detail="closingSoon" aria-pressed="${weeklyViewState.activeDetail === 'closingSoon'}"><span>7일 이내 신청 마감</span><strong class="weekly-item__count">${summary.closingSoonCount}건</strong></button>`
-    : `<div class="weekly-item weekly-item--deadline"><span>7일 이내 신청 마감</span><strong class="weekly-item__count">${summary.closingSoonCount}건</strong></div>`;
   const cards = `<div class="weekly-activity-counts" aria-label="이번 주 혜택 통계">
-    <div class="weekly-item weekly-item--new"><span>이번 주 새로 해당</span><strong class="weekly-item__count">${summary.newEligibleCount}건</strong></div>
-    ${deadlineCard}
-    <div class="weekly-item weekly-item--result"><span>이번 주 변경 공고</span><strong class="weekly-item__count">${summary.changedBenefitCount}건</strong></div>
+    <button class="weekly-item weekly-item--new${weeklyViewState.activeDetail === 'new' ? ' is-current' : ''}" type="button" data-weekly-detail="new" aria-pressed="${weeklyViewState.activeDetail === 'new'}"><span class="weekly-item__title"><span>이번 주</span><span>새로 해당</span></span><strong class="weekly-item__count">${summary.newEligibleCount}건</strong></button>
+    <button class="weekly-item weekly-item--deadline${weeklyViewState.activeDetail === 'closingSoon' ? ' is-current' : ''}" type="button" data-weekly-detail="closingSoon" aria-pressed="${weeklyViewState.activeDetail === 'closingSoon'}"><span class="weekly-item__title"><span>7일 이내</span><span>신청 마감</span></span><strong class="weekly-item__count">${summary.closingSoonCount}건</strong></button>
+    <button class="weekly-item weekly-item--result${weeklyViewState.activeDetail === 'changed' ? ' is-current' : ''}" type="button" data-weekly-detail="changed" aria-pressed="${weeklyViewState.activeDetail === 'changed'}"><span class="weekly-item__title"><span>이번 주</span><span>변경 공고</span></span><strong class="weekly-item__count">${summary.changedBenefitCount}건</strong></button>
   </div>`;
   const detail = weeklyViewState.activeDetail === 'closingSoon'
     ? closingSoonActivityMarkup(summary)
-    : newEligibleActivityMarkup(data.newEligibleBenefits);
+    : weeklyViewState.activeDetail === 'changed'
+      ? changedActivityMarkup(summary)
+      : newEligibleActivityMarkup(data.newEligibleBenefits, summary);
   return `${cards}${detail}`;
 }
 
@@ -382,18 +378,18 @@ function activityBenefitLinks(items) {
   return items.map((item) => `<a class="benefit-summary__link weekly-new-benefit" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}&fromHomeActivity=1" title="${escapeHtml(item.title)}"><span class="weekly-new-benefit__title">${escapeHtml(item.title)}</span></a>`).join('');
 }
 
-function newEligibleActivityMarkup(items) {
+function newEligibleActivityMarkup(items, summary) {
   const current = items.filter((item) => weeklyViewState.visibleIds.includes(String(item.benefitId)));
   const links = activityBenefitLinks(current);
-  const empty = '<p class="weekly-list-empty">아직 확인하지 않은 해당 혜택이 없어요.</p>';
+  const empty = `<p class="weekly-list-empty">${summary.newEligibleCount === 0 ? '이번 주 새로 해당된 혜택이 없어요.' : '아직 확인하지 않은 해당 혜택이 없어요.'}</p>`;
   return `<section class="weekly-new-benefits"><div class="weekly-list-heading"><p class="benefit-description">아직 확인하지 않은 해당 혜택</p><a class="weekly-more-link" href="benefit-recommend.html">맞춤 혜택 더 보기</a></div>${links ? `<div class="weekly-new-benefits__list">${links}</div>` : empty}</section>`;
 }
 
 function closingSoonActivityMarkup(summary) {
   const count = summary.closingSoonCount;
   const summaryData = homeSummaryState.status === 'ready' ? homeSummaryState.data : null;
-  const heading = '<div class="weekly-list-heading"><p class="benefit-description">7일 이내 신청 마감</p><button class="weekly-detail-back" type="button" data-weekly-detail="new">미확인 혜택 보기</button></div>';
-  if (count === 0) return `<section class="weekly-new-benefits">${heading}<p class="weekly-list-empty">7일 이내 마감되는 해당 혜택이 없어요.</p></section>`;
+  const heading = '<div class="weekly-list-heading"><p class="benefit-description">7일 이내 신청 마감</p></div>';
+  if (count === 0) return `<section class="weekly-new-benefits">${heading}<p class="weekly-list-empty">7일 이내 신청이 마감되는 혜택이 없어요.</p></section>`;
   if (!summaryData || !summaryData.profileCompleted || summaryData.eligibilityUpdating || !Array.isArray(summaryData.closingSoon)) {
     return `<section class="weekly-new-benefits">${heading}<p class="weekly-list-empty">마감 상세 목록을 불러올 수 없어요.</p></section>`;
   }
@@ -405,6 +401,13 @@ function closingSoonActivityMarkup(summary) {
     : `<p class="weekly-list-count">주간 집계 ${count}건 · 서버가 제공한 상세 목록 ${available.length}건 중 ${current.length}건 표시</p>`;
   const links = available.slice(0, 4).map((item) => `<a class="benefit-summary__link weekly-new-benefit" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}" title="${escapeHtml(item.title)}"><span class="weekly-new-benefit__title">${escapeHtml(item.title)}</span><span>${escapeHtml(item.applyEnd || '')}</span></a>`).join('');
   return `<section class="weekly-new-benefits">${heading}${countNote}<div class="weekly-new-benefits__list">${links}</div></section>`;
+}
+
+function changedActivityMarkup(summary) {
+  const message = summary.changedBenefitCount === 0
+    ? '이번 주 변경된 공고가 없어요.'
+    : '변경 공고 상세 목록은 제공되지 않아요.';
+  return `<section class="weekly-new-benefits"><div class="weekly-list-heading"><p class="benefit-description">이번 주 변경 공고</p></div><p class="weekly-list-empty">${message}</p></section>`;
 }
 
 function renderWeeklySummary(data, status = homeActivityState.status) {
@@ -514,7 +517,7 @@ function getSchedulesForDate(dateKey) { return calendarState.events.filter((even
 function calendarEventInfo(eventType) {
   return {
     APPLY_START: { label: '신청 시작', tone: 'start' },
-    APPLY_END: { label: '신청 마감', tone: 'deadline' },
+    APPLY_END: { label: '신청 마감일', tone: 'deadline' },
     RESULT: { label: '결과 발표', tone: 'result' }
   }[eventType] || { label: '일정', tone: 'start' };
 }
