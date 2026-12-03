@@ -32,7 +32,7 @@ import com.bokdeongi.backend.auth.dto.request.PasswordChangeRequest;
 import com.bokdeongi.backend.eligibility.service.ProfileChangedEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.beans.factory.annotation.Value;
-
+import com.bokdeongi.backend.auth.dto.response.KakaoSignupResult;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -274,6 +274,32 @@ public class AuthService {
                 savedUser.getId(),
                 savedUser.getEmail(),
                 "카카오 회원가입이 완료되었습니다."
+        );
+    }
+
+    /**
+     * 카카오 신규 회원가입 및 자동 로그인.
+     *
+     * 회원 생성, 약관 동의 저장, JWT 발급을
+     * 하나의 트랜잭션으로 처리한다.
+     */
+    @Transactional
+    public KakaoSignupResult kakaoSignupAndLogin(
+            KakaoSignupRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        // 1. 기존 카카오 회원가입 처리
+        SignupResponse signupResponse =
+                kakaoSignup(request, httpRequest);
+
+        // 2. 신규 회원 JWT 발급
+        LoginResult loginResult =
+                issueTokens(signupResponse.userId());
+
+        // 3. 회원가입 및 로그인 결과 반환
+        return new KakaoSignupResult(
+                signupResponse,
+                loginResult
         );
     }
 

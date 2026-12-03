@@ -33,6 +33,7 @@ import com.bokdeongi.backend.auth.entity.User;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.security.core.context.SecurityContextHolder;
 import java.time.Duration;
+import com.bokdeongi.backend.auth.dto.response.KakaoSignupResult;
 
 /**
  * 회원 인증 및 계정 관리 API 컨트롤러.
@@ -166,21 +167,54 @@ public class AuthController {
     }
 
     /**
-     * 카카오 회원가입
+     * 카카오 회원가입 및 자동 로그인.
+     *
      * 카카오 인증 후 세션에 저장된 임시 가입 정보를 이용해
-     * 신규 회원을 생성한다.
+     * 신규 회원을 생성하고 인증 토큰을 발급한다.
      */
     @PostMapping("/kakao/signup")
     public ResponseEntity<SignupResponse> kakaoSignup(
             @Valid @RequestBody KakaoSignupRequest request,
             HttpServletRequest httpRequest
     ) {
-        SignupResponse response =
-                authService.kakaoSignup(request, httpRequest);
+        // 1. 카카오 회원가입 및 JWT 발급
+        KakaoSignupResult result =
+                authService.kakaoSignupAndLogin(
+                        request, httpRequest
+                );
 
+        LoginResult loginResult = result.loginResult();
+
+        // 2. 인증 쿠키 생성
+        ResponseCookie accessCookie =
+                createAccessTokenCookie(
+                        loginResult.loginResponse().accessToken()
+                );
+
+        ResponseCookie refreshCookie =
+                createRefreshTokenCookie(
+                        loginResult.refreshToken()
+                );
+
+        // 3. 임시 인증 세션 제거
+        HttpSession session = httpRequest.getSession(false);
+
+        if (session != null) {
+            session.invalidate();
+        }
+
+        // 4. OAuth2 인증 컨텍스트 정리
+        SecurityContextHolder.clearContext();
+
+        // 5. 인증 쿠키 및 회원가입 완료 응답 반환
         return ResponseEntity
                 .status(HttpStatus.CREATED)
-                .body(response);
+                .header(
+                        HttpHeaders.SET_COOKIE,
+                        accessCookie.toString(),
+                        refreshCookie.toString()
+                )
+                .body(result.signupResponse());
     }
 
     /**
