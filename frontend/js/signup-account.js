@@ -94,7 +94,7 @@ function setupConsent(){const form=$('#signup-consent-form'),all=$('#consent-all
 
 function clearKakaoSignupQuery(){window.history.replaceState(null,document.title,`${window.location.pathname}${window.location.hash}`);}
 function clearProfileOnboardingQuery(){window.history.replaceState(null,document.title,`${window.location.pathname}${window.location.hash}`);}
-function setKakaoSignupSubmitting(submitting,label='카카오 가입 완료 ›'){
+function setKakaoSignupSubmitting(submitting,label='프로필 입력으로 넘어가기'){
  kakaoSignup.submitting=submitting;
  const next=document.querySelector('[data-signup-step="consent"] [data-signup-next="profile"]');
  const controls=[...consentInputs(),$('#consent-all')].filter(Boolean);
@@ -112,15 +112,6 @@ function showKakaoSignupFailure(message,unknown=false){
  notice('#consent-error',message);
  showKakaoRestart();
 }
-function showKakaoSignupComplete(){
- kakaoSignup.completed=true;
- setKakaoSignupSubmitting(false);
- hideKakaoRestart();
- const emailComplete=$('#email-signup-complete-content'),kakaoComplete=$('#kakao-signup-complete-content');
- if(emailComplete)emailComplete.hidden=true;
- if(kakaoComplete)kakaoComplete.hidden=false;
- showStep('complete');
-}
 function activateKakaoSignupMode(){
  if(kakaoSignup.active)return;
  kakaoSignup.active=true;
@@ -133,7 +124,7 @@ function activateKakaoSignupMode(){
  const consentTitle=$('#consent-form-title');
  if(consentTitle)consentTitle.textContent='카카오 가입 약관 동의';
  const next=document.querySelector('[data-signup-step="consent"] [data-signup-next="profile"]');
- if(next)next.textContent='카카오 가입 완료 ›';
+ if(next)next.textContent='프로필 입력으로 넘어가기';
  showStep('consent');
 }
 function handleKakaoSignupAuthenticationState(status){
@@ -159,6 +150,7 @@ function kakaoSignupErrorMessage(status){
  if(status>=500)return '가입 처리 중 서버 오류가 발생했습니다. 카카오 로그인을 다시 시작해 주세요.';
  return '카카오 가입을 완료하지 못했습니다. 카카오 로그인을 다시 시작해 주세요.';
 }
+function validKakaoUserId(value){return Number.isSafeInteger(value)&&value>0;}
 async function submitKakaoSignup(){
  if(!kakaoSignup.active||kakaoSignup.submitting||kakaoSignup.completed||kakaoSignup.retryRequired||kakaoSignup.outcomeUnknown)return;
  const auth=window.BokdeongiAuth;
@@ -176,8 +168,27 @@ async function submitKakaoSignup(){
  }
  const payload=await readJson(response);
  if(response.status!==201){showKakaoSignupFailure(kakaoSignupErrorMessage(response.status));return;}
- if(!payload||!Number.isFinite(payload.userId)){showKakaoSignupFailure('가입 처리 결과를 확인하지 못했습니다. 중복 가입을 방지하기 위해 다시 전송하지 않습니다. 카카오 로그인을 다시 시작해 계정 상태를 확인해 주세요.',true);return;}
- showKakaoSignupComplete();
+ if(!validKakaoUserId(payload?.userId)){showKakaoSignupFailure('가입 처리 결과를 확인하지 못했습니다. 중복 가입을 방지하기 위해 다시 전송하지 않습니다. 카카오 로그인을 다시 시작해 계정 상태를 확인해 주세요.',true);return;}
+ kakaoSignup.completed=true;
+ setKakaoSignupSubmitting(true,'로그인 정보를 확인하고 있어요…');
+ let authStatus;
+ try{authStatus=await auth.refreshAuthentication();}
+ catch{showKakaoSignupFailure('계정은 생성되었지만 로그인 정보를 확인하지 못했습니다. 카카오 로그인을 다시 시작해 주세요.');return;}
+ if(authStatus!=='authenticated'){showKakaoSignupFailure('계정은 생성되었지만 로그인 정보를 확인하지 못했습니다. 카카오 로그인을 다시 시작해 주세요.');return;}
+ setKakaoSignupSubmitting(true,'프로필 정보를 불러오고 있어요…');
+ let profileResponse;
+ try{profileResponse=await auth.authenticatedFetch('/api/me/profile');}
+ catch{showKakaoSignupFailure('계정은 생성되었지만 프로필 정보를 불러오지 못했습니다. 카카오 로그인을 다시 시작해 주세요.');return;}
+ const profile=await readJson(profileResponse);
+ if(!profileResponse.ok
+  ||!validKakaoUserId(profile?.userId)
+  ||!Number.isInteger(profile.profileStep)
+  ||!profileOnboardingPayloadIsValid(profile)
+  ||(profile.profileCompleted&&profile.profileStep<3)){
+  showKakaoSignupFailure('계정은 생성되었지만 프로필 상태를 확인하지 못했습니다. 카카오 로그인을 다시 시작해 주세요.');return;
+ }
+ if(profile.userId!==payload.userId){showKakaoSignupFailure('로그인된 계정이 가입한 계정과 달라 프로필 입력으로 이동하지 않았습니다. 카카오 로그인을 다시 시작해 주세요.');return;}
+ window.location.replace(profile.profileCompleted?'index.html':'signup-account.html?profileOnboarding=true');
 }
 function startKakaoOAuth(button){
  if(kakaoSignup.redirecting)return;
@@ -191,7 +202,6 @@ function startKakaoOAuth(button){
 }
 function setupKakaoSignup(){
  $('#kakao-signup-restart')?.addEventListener('click',event=>startKakaoOAuth(event.currentTarget));
- $('#kakao-signup-relogin')?.addEventListener('click',event=>startKakaoOAuth(event.currentTarget));
  if(!kakaoSignup.requested)return;
  if(!window.BokdeongiAuth){handleKakaoSignupAuthenticationState('error');return;}
  handleKakaoSignupAuthenticationState(window.BokdeongiAuth.getAuthenticationState());
