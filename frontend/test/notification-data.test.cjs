@@ -65,6 +65,25 @@ test('empty, failure, retry, and read failure preserve server state', async () =
   assert.equal(failing.getState().unreadCount, 2);
 });
 
+test('a failed refresh clears the previous popup counts', async () => {
+  const { data } = harness();
+  let fail = false;
+  const store = data.createStore({
+    getSnapshot() {
+      if (fail) return Promise.reject(new Error('offline'));
+      return Promise.resolve({ items: [sample], unreadCount: 1,
+        popup: { newEligibleCount: 1, closingSoonCount: 0 } });
+    }, markRead() {}, markAllRead() {}
+  });
+  store.setAuthStatus('authenticated');
+  await store.load();
+  assert.equal(store.getState().popup.newEligibleCount, 1);
+  fail = true;
+  await store.load();
+  assert.ok(store.getState().error);
+  assert.equal(store.getState().popup, null);
+});
+
 test('subscription, duplicate reads, and stale results after logout', async () => {
   const { data, mock } = harness();
   const store = data.createStore(mock.createMockProvider({ delay: 5 }));
@@ -83,6 +102,28 @@ test('subscription, duplicate reads, and stale results after logout', async () =
   await pending;
   assert.equal(store.getState().items.length, 0);
   assert.equal(calls, before);
+});
+
+test('account change resets the snapshot and discards the previous account response', async () => {
+  let finishOld;
+  let requests = 0;
+  const provider = { getSnapshot() {
+    requests += 1;
+    if (requests === 1) return new Promise((resolve) => { finishOld = resolve; });
+    return Promise.resolve({ items: [], unreadCount: 0, popup: { newEligibleCount: 0, closingSoonCount: 0 } });
+  }, markRead() {}, markAllRead() {} };
+  const { data } = harness();
+  const store = data.createStore(provider);
+  store.setAuthStatus('authenticated');
+  const oldLoad = store.load();
+  store.setAuthStatus('authenticated', true);
+  assert.equal(store.getState().initialized, false);
+  const newLoad = store.load();
+  finishOld({ items: [sample], unreadCount: 1, popup: { newEligibleCount: 1, closingSoonCount: 0 } });
+  await Promise.all([oldLoad, newLoad]);
+  assert.equal(requests, 2);
+  assert.equal(store.getState().items.length, 0);
+  assert.equal(store.getState().popup.newEligibleCount, 0);
 });
 
 test('mock requires explicit local activation', () => {

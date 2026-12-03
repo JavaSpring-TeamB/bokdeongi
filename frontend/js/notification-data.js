@@ -81,7 +81,7 @@
             cursor, nextCursor: typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null,
             hasMore: Boolean(page.hasMore), initialized: true });
         } catch (error) {
-          if (currentGeneration === generation) update({ loading: false, error, initialized: true });
+          if (currentGeneration === generation) update({ loading: false, error, popup: null, initialized: true });
         }
         return snapshot();
       })();
@@ -128,8 +128,8 @@
       } catch (error) { if (currentGeneration === generation) update({ error }); return false; }
       finally { pendingReads.delete('*'); }
     }
-    function setAuthStatus(status) {
-      if (status === 'unauthenticated' || status === 'error') { authStatus = status; reset(); }
+    function setAuthStatus(status, accountChanged = false) {
+      if (status === 'unauthenticated' || status === 'error' || accountChanged) { authStatus = status; reset(); }
       else if (status === 'authenticated' || status === 'checking') authStatus = status;
     }
     return Object.freeze({ getState: snapshot, hasProvider: () => provider !== null,
@@ -138,7 +138,7 @@
   }
 
   const store = createStore();
-  window.addEventListener('bokdeongi:auth-state-change', (event) => store.setAuthStatus(event.detail?.status));
+  window.addEventListener('bokdeongi:auth-state-change', (event) => store.setAuthStatus(event.detail?.status, event.detail?.accountChanged));
   if (window.BokdeongiAuth) store.setAuthStatus(window.BokdeongiAuth.getAuthenticationState());
   window.BokdeongiNotifications = Object.freeze({ normalizeNotification, createStore, store });
 })();

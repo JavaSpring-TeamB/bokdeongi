@@ -13,36 +13,6 @@ const homeActivityState = { status: 'idle', data: null, requestId: 0 };
 const weeklyViewState = { sourceIds: '', visibleIds: [], activeDetail: 'new' };
 const developmentPreview = { enabled: isDevelopmentPreviewEnabled(), mockLogin: false, dashboardState: 'ready' };
 const oauthParameters = new URLSearchParams(window.location.search);
-const notificationLoginEntryKey = 'bokdeongi-notification-login-entry';
-let notificationLoginEntry = null;
-let notificationEntryRequestId = 0;
-try {
-  const saved = JSON.parse(sessionStorage.getItem(notificationLoginEntryKey));
-  sessionStorage.removeItem(notificationLoginEntryKey);
-  if (oauthParameters.get('login') !== 'failed' && !oauthParameters.has('kakaoSignup')
-    && !oauthParameters.has('kakaoReconsent') && !oauthParameters.has('profileOnboarding')
-    && ['email', 'kakao'].includes(saved?.method) && typeof saved.id === 'string'
-    && /^\d+-[a-z0-9]+$/.test(saved.id) && Number.isFinite(saved.createdAt)
-    && Date.now() - saved.createdAt >= 0 && Date.now() - saved.createdAt < 5 * 60 * 1000) {
-    notificationLoginEntry = saved;
-  }
-} catch { /* 확인된 로그인 진입 신호가 없으면 일반 홈 방문으로 취급한다. */ }
-
-async function provideNotificationEntryContext() {
-  if (!notificationLoginEntry || authState.status !== 'authenticated' || !window.BokdeongiAuth) return;
-  const requestId = ++notificationEntryRequestId;
-  try {
-    const response = await window.BokdeongiAuth.authenticatedFetch('/api/me/profile');
-    if (requestId !== notificationEntryRequestId || authState.status !== 'authenticated' || !response.ok) return;
-    const profile = await response.json();
-    if (requestId !== notificationEntryRequestId || authState.status !== 'authenticated'
-      || !Number.isSafeInteger(profile?.userId) || profile.userId <= 0) return;
-    window.BokdeongiNotificationModal?.setEntryContext({
-      userId: String(profile.userId), loginSessionId: notificationLoginEntry.id, loginJustCompleted: true
-    });
-    notificationLoginEntry = null;
-  } catch { /* 사용자 확인 실패 시 팝업을 열지 않는다. */ }
-}
 const oauthResult = {
   kakaoSignupRequested: oauthParameters.get('login') !== 'failed' && oauthParameters.get('kakaoSignup') === 'true',
   kakaoSignupHandled: false,
@@ -793,12 +763,6 @@ function renderHome() {
   renderCalendar();
   const timestamp = document.querySelector('#data-updated-at');
   if (timestamp) timestamp.textContent = benefitDataUpdatedAtText(data);
-  window.BokdeongiNotificationModal?.updateHomeState({
-    ready: authState.status === 'authenticated' && homeSummaryState.status === 'ready',
-    profileCompleted: data?.profileCompleted === true,
-    eligibilityUpdating: data?.eligibilityUpdating === true,
-    onboarding: oauthResult.profileOnboardingRequested && !oauthResult.profileOnboardingHandled
-  });
 }
 
 async function loadHomeSummary({ force = false } = {}) {
@@ -881,8 +845,6 @@ function setAuthenticationStatus(status) {
   const previousStatus = authState.status;
   authState.status = status;
   if (status !== 'authenticated') {
-    notificationEntryRequestId += 1;
-    if (status === 'unauthenticated') notificationLoginEntry = null;
     homeSummaryState.requestId += 1;
     homeSummaryState.status = 'idle';
     homeSummaryState.data = null;
@@ -903,7 +865,6 @@ function setAuthenticationStatus(status) {
   handleKakaoReconsentRedirect();
   void handleProfileOnboardingRedirect();
   if (status === 'authenticated' && previousStatus !== 'authenticated') {
-    void provideNotificationEntryContext();
     void loadHomeSummary();
     void loadHomeActivity();
     void loadHomeCalendar();
