@@ -9,6 +9,10 @@ function isDevelopmentPreviewEnabled() {
 const AUTH_STATES = new Set(['checking', 'authenticated', 'unauthenticated', 'error']);
 const authState = { status: 'checking' };
 const homeSummaryState = { status: 'idle', data: null, requestId: 0 };
+const HOME_SUMMARY_UPDATE_INTERVAL = 3000;
+const MAX_HOME_SUMMARY_UPDATE_CHECKS = 10;
+let homeSummaryUpdateTimer = null;
+let homeSummaryUpdateChecks = 0;
 const homeActivityState = { status: 'idle', data: null, requestId: 0 };
 const weeklyViewState = { sourceIds: '', visibleIds: [], activeDetail: 'new' };
 const developmentPreview = { enabled: isDevelopmentPreviewEnabled(), mockLogin: false, dashboardState: 'ready' };
@@ -229,7 +233,7 @@ function renderSupportSummary(data) {
 function benefitLink(item, description) {
   if (!item || !Number.isInteger(item.benefitId) || typeof item.title !== 'string') return '';
   const detail = description ? `<span class="benefit-summary__reason">${escapeHtml(description)}</span>` : '';
-  return `<a class="benefit-summary__link" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}"><strong class="benefit-summary__title">${escapeHtml(item.title)}</strong>${detail}</a>`;
+  return `<a class="benefit-summary__link" href="benefit-detail.html?id=${encodeURIComponent(String(item.benefitId))}"><strong class="benefit-summary__title">${escapeHtml(item.title)}</strong>${detail}<span class="benefit-summary__arrow" aria-hidden="true">›</span></a>`;
 }
 
 function eligibilityCountValue(summary, field) {
@@ -238,13 +242,10 @@ function eligibilityCountValue(summary, field) {
 }
 
 function eligibilityStatisticsMarkup(summary) {
-  const statistics = [
-    ['전체', 'totalCount'],
-    ['해당', 'eligibleCount'],
-    ['조건부', 'conditionalCount'],
-    ['해당 없음', 'ineligibleCount']
-  ];
-  return `<div class="benefit-tabs" aria-label="맞춤 혜택 통계">${statistics.map(([label, field], index) => `<span class="benefit-tab${index === 0 ? ' is-current' : ''}"><span class="benefit-tab__label">${label}</span><strong class="benefit-tab__value">${eligibilityCountValue(summary, field)}</strong></span>`).join('')}</div>`;
+  return `<div class="benefit-summary__statistics" aria-label="맞춤 혜택 통계">
+    <div class="benefit-summary__stat benefit-summary__stat--eligible"><span class="benefit-summary__stat-label">자격 조건 충족</span><strong class="benefit-summary__stat-value">${eligibilityCountValue(summary, 'eligibleCount')}</strong><span class="benefit-summary__stat-description">신청 자격에 해당해요</span></div>
+    <div class="benefit-summary__stat benefit-summary__stat--conditional"><span class="benefit-summary__stat-label">추가 확인 필요</span><strong class="benefit-summary__stat-value">${eligibilityCountValue(summary, 'conditionalCount')}</strong><span class="benefit-summary__stat-description">조건을 더 확인해 보세요</span></div>
+  </div><div class="benefit-summary__totals"><span>전체 분석 ${eligibilityCountValue(summary, 'totalCount')}</span><span>해당 없음 ${eligibilityCountValue(summary, 'ineligibleCount')}</span></div><p class="benefit-summary__qualification-note"></p>`;
 }
 
 function benefitSummaryMode(data) {
@@ -323,22 +324,16 @@ function renderBenefitSummary(data) {
     return;
   }
   if (mode === 'updating') {
-    target.innerHTML = '<div class="dashboard-state dashboard-state--loading" role="status"><p>자격 판정 결과를 분석하고 있어요. 최신 결과가 준비되면 맞춤 혜택을 보여드릴게요.</p></div>';
+    target.innerHTML = '<div class="dashboard-state dashboard-state--loading" role="status"><p>자격 판정 결과를 분석하고 있어요. 최신 결과가 준비되면 맞춤 혜택을 보여드릴게요.</p><button class="btn btn-secondary dashboard-state__retry" type="button" data-retry-section="benefits">다시 확인</button></div>';
     return;
   }
 
   const statistics = eligibilityStatisticsMarkup(data);
   const recommendations = data.recommendations.slice(0, 5);
-  const nearMiss = data.nearMissBenefits.slice(0, 5);
-  const sections = [];
-  if (recommendations.length) {
-    sections.push(`<section class="benefit-summary__section"><p class="benefit-description">맞춤 추천</p><div class="benefit-summary__list">${recommendations.map((item) => benefitLink(item, item.reason)).join('')}</div></section>`);
-  } else if (nearMiss.length) {
-    sections.push(`<section class="benefit-summary__section"><p class="benefit-description">조금만 더 확인하면 신청할 수 있어요.</p><div class="benefit-summary__list">${nearMiss.map((item) => benefitLink(item, item.reason)).join('')}</div></section>`);
-  }
-  target.innerHTML = sections.length
-    ? `${statistics}${sections.join('')}`
-    : `${statistics}<p class="benefit-description">현재 표시할 맞춤 혜택이 없어요.</p>`;
+  const list = recommendations.length
+    ? `<div class="benefit-summary__list">${recommendations.map((item) => benefitLink(item, item.reason)).join('')}</div>`
+    : '<p class="benefit-description">현재 표시할 추천 혜택이 없어요.</p>';
+  target.innerHTML = `${statistics}<section class="benefit-summary__section"><p class="benefit-description">나에게 맞는 추천 혜택</p>${list}</section>`;
 }
 
 function weeklyActivityMarkup(data) {
@@ -771,6 +766,8 @@ function renderHome() {
 async function loadHomeSummary({ force = false } = {}) {
   if (!window.BokdeongiAuth || authState.status !== 'authenticated') return;
   if (homeSummaryState.status === 'loading' || (!force && homeSummaryState.status === 'ready')) return;
+  if (homeSummaryUpdateTimer !== null) window.clearTimeout(homeSummaryUpdateTimer);
+  homeSummaryUpdateTimer = null;
 
   const requestId = ++homeSummaryState.requestId;
   homeSummaryState.status = 'loading';
@@ -786,6 +783,15 @@ async function loadHomeSummary({ force = false } = {}) {
 
     homeSummaryState.data = payload;
     homeSummaryState.status = 'ready';
+    if (payload.profileCompleted && payload.eligibilityUpdating && homeSummaryUpdateChecks < MAX_HOME_SUMMARY_UPDATE_CHECKS) {
+      homeSummaryUpdateChecks += 1;
+      homeSummaryUpdateTimer = window.setTimeout(() => {
+        homeSummaryUpdateTimer = null;
+        void loadHomeSummary({ force: true });
+      }, HOME_SUMMARY_UPDATE_INTERVAL);
+    } else if (!payload.eligibilityUpdating) {
+      homeSummaryUpdateChecks = 0;
+    }
   } catch {
     if (requestId !== homeSummaryState.requestId) return;
     homeSummaryState.data = null;
@@ -848,6 +854,9 @@ function setAuthenticationStatus(status) {
   const previousStatus = authState.status;
   authState.status = status;
   if (status !== 'authenticated') {
+    if (homeSummaryUpdateTimer !== null) window.clearTimeout(homeSummaryUpdateTimer);
+    homeSummaryUpdateTimer = null;
+    homeSummaryUpdateChecks = 0;
     homeSummaryState.requestId += 1;
     homeSummaryState.status = 'idle';
     homeSummaryState.data = null;
@@ -879,7 +888,10 @@ window.addEventListener('bokdeongi:auth-state-change', (event) => {
 });
 
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted && authState.status === 'authenticated') void loadHomeActivity({ force: true });
+  if (event.persisted && authState.status === 'authenticated') {
+    void loadHomeSummary({ force: true });
+    void loadHomeActivity({ force: true });
+  }
 });
 
 function bindEvents() {
@@ -904,8 +916,6 @@ function bindEvents() {
     if (calendarNavigation) { changeCalendarMonth(calendarNavigation.dataset.calendarNav === 'next' ? 1 : -1); return; }
     const weeklyDetail = event.target.closest('[data-weekly-detail]');
     if (weeklyDetail) { weeklyViewState.activeDetail = weeklyDetail.dataset.weeklyDetail; renderWeeklySummary(homeActivityState.data, homeActivityState.status); return; }
-    const category = event.target.closest('[data-benefit-category]');
-    if (category) { document.querySelectorAll('.benefit-tab').forEach((tab) => tab.classList.toggle('is-current', tab === category)); return; }
     const retry = event.target.closest('[data-retry-section]');
     if (retry) {
       if (retry.dataset.retrySection === 'weekly') void loadHomeActivity({ force: true });

@@ -9,10 +9,12 @@ const homeHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8
 
 function hooks(elements = {}, DateType = Date) {
   const listeners = {};
+  const timers = [];
   const window = {
     location: { search: '', protocol: 'http:', hostname: 'localhost' },
     addEventListener() {},
-    clearTimeout() {}
+    setTimeout(callback) { timers.push(callback); return timers.length; },
+    clearTimeout(id) { timers[id - 1] = null; }
   };
   const document = {
     documentElement: { dataset: {} },
@@ -23,7 +25,7 @@ function hooks(elements = {}, DateType = Date) {
   const context = { window, document, URLSearchParams, Date: DateType, Number, String, Array, Object, Error, Promise, console };
   vm.createContext(context);
   vm.runInContext(`${source}\n;globalThis.__testHooks={isHomeSummaryResponse, isHomeActivityResponse, isHomeCalendarResponse, getSeoulDateParts, weeklyActivityMarkup, activityBenefitLinks, renderSupportSummary, renderBenefitSummary, renderWeeklySummary, renderHome, renderApplications, loadHomeSummary, loadHomeActivity, chooseWeeklyBenefits, renderCalendar, renderSelectedSchedules, renderDateNotices, getSchedulesForDate, getEventTone, calendarEventInfo, changeCalendarMonth, loadHomeCalendar, loadHomeActivity, setAuthenticationStatus, bindEvents, applicationStatusLabel, escapeHtml, benefitLink, eligibilityStatisticsMarkup, benefitSummaryMode, getStateMarkup, formatBenefitDataUpdatedAt, benefitDataUpdatedAtText, authState, homeSummaryState, homeActivityState, weeklyViewState, calendarState, window};`, context);
-  return { ...context.__testHooks, listeners };
+  return { ...context.__testHooks, listeners, timers };
 }
 
 function dateAt(instant) {
@@ -385,23 +387,67 @@ test('renders application status classes without changing labels, links or progr
   assert.match(target.innerHTML, /width: 50%/);
 });
 
-test('renders the four server-provided top-level eligibility counts including real zero', () => {
+test('renders two static server-provided eligibility counts and auxiliary totals', () => {
   const markup = hooks().eligibilityStatisticsMarkup({
-    totalCount: 0,
+    totalCount: 17,
     eligibleCount: 5,
     conditionalCount: 0,
     ineligibleCount: 12
   });
-  assert.match(markup, />0건</);
-  assert.match(markup, />5건</);
-  assert.match(markup, />12건</);
-  assert.match(hooks().eligibilityStatisticsMarkup({ totalCount: 1234, eligibleCount: 0, conditionalCount: 0, ineligibleCount: 0 }), />1,234건</);
+  assert.match(markup, /자격 조건 충족[\s\S]*?5건[\s\S]*?신청 자격에 해당해요/);
+  assert.match(markup, /추가 확인 필요[\s\S]*?0건[\s\S]*?조건을 더 확인해 보세요/);
+  assert.match(markup, /전체 분석 17건/);
+  assert.match(markup, /해당 없음 12건/);
+  assert.match(markup, /신청 접수 가능 여부는 혜택 상세에서 확인해 주세요/);
+  assert.doesNotMatch(markup, /<button|<a|tabindex|aria-selected|is-current|benefit-tab/);
+  assert.match(hooks().eligibilityStatisticsMarkup({ totalCount: 1234, eligibleCount: 0, conditionalCount: 0, ineligibleCount: 1234 }), /전체 분석 1,234건/);
+});
+
+test('keeps the summary navigation separate from noninteractive statistic boxes', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'home.css'), 'utf8');
+  assert.match(homeHtml, /id="benefit-title">맞춤 혜택 요약<\/h2>[\s\S]*?href="benefit-recommend\.html">더보기/);
+  assert.match(css, /\.benefit-summary__statistics\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+  assert.match(css, /\.benefit-summary__stat--eligible\s*\{[^}]*var\(--color-status-green-bg\)/);
+  assert.match(css, /\.benefit-summary__stat--conditional\s*\{[^}]*var\(--color-status-yellow-bg\)/);
+  assert.doesNotMatch(css, /\.benefit-summary__stat[^\n]*:(?:hover|focus)|\.benefit-summary__stat[^\n]*cursor:\s*pointer/);
+});
+
+test('refreshes HOME-01 after rejudgment and replaces stale counts with the latest response', async () => {
+  const summary = { innerHTML: '' };
+  const api = hooks({ '#benefit-summary': summary });
+  api.authState.status = 'authenticated';
+  const updating = validSummary();
+  updating.eligibilityUpdating = true;
+  const refreshed = validSummary();
+  refreshed.totalCount = 4;
+  refreshed.eligibleCount = 1;
+  refreshed.conditionalCount = 2;
+  refreshed.ineligibleCount = 1;
+  refreshed.recommendations = [{ benefitId: 7, title: '새 추천', eligibilityStatus: 'ELIGIBLE', reason: '새 판정' }];
+  const responses = [updating, refreshed];
+  const paths = [];
+  api.window.BokdeongiAuth = { authenticatedFetch: async (path) => {
+    paths.push(path);
+    return { ok: true, json: async () => responses.shift() };
+  } };
+  await api.loadHomeSummary();
+  assert.match(summary.innerHTML, /자격 판정 결과를 분석하고 있어요/);
+  assert.doesNotMatch(summary.innerHTML, /0건/);
+  const callback = api.timers.find((timer) => timer);
+  assert.equal(typeof callback, 'function');
+  callback();
+  await new Promise(setImmediate);
+  assert.match(summary.innerHTML, /자격 조건 충족[\s\S]*?1건/);
+  assert.match(summary.innerHTML, /추가 확인 필요[\s\S]*?2건/);
+  assert.match(summary.innerHTML, /전체 분석 4건/);
+  assert.match(summary.innerHTML, /새 추천/);
+  assert.deepEqual(paths, ['/api/home/summary', '/api/home/summary']);
 });
 
 test('places recommendation reasons below the title and links to benefit details', () => {
   const { benefitLink } = hooks();
   const item = { benefitId: 7, title: '긴 혜택 & 안내' };
-  assert.match(benefitLink(item, '추천 <사유>'), /<strong class="benefit-summary__title">긴 혜택 &amp; 안내<\/strong><span class="benefit-summary__reason">추천 &lt;사유&gt;<\/span>/);
+  assert.match(benefitLink(item, '추천 <사유>'), /<strong class="benefit-summary__title">긴 혜택 &amp; 안내<\/strong><span class="benefit-summary__reason">추천 &lt;사유&gt;<\/span><span class="benefit-summary__arrow" aria-hidden="true">›<\/span>/);
   assert.match(benefitLink(item, '추천 사유'), /href="benefit-detail\.html\?id=7"/);
 });
 
@@ -417,9 +463,23 @@ test('keeps recommendations scrollable and omits closing-soon content from the b
   assert.match(summary.innerHTML, /class="benefit-summary__list"/);
   assert.match(summary.innerHTML, /benefit-detail\.html\?id=7/);
   assert.match(summary.innerHTML, /추천 사유/);
+  assert.match(summary.innerHTML, /나에게 맞는 추천 혜택/);
   assert.doesNotMatch(summary.innerHTML, /마감 임박 혜택|마감 혜택|benefit-detail\.html\?id=8/);
   const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'home.css'), 'utf8');
   assert.match(css, /\.benefit-summary__list\s*\{[^}]*max-height:\s*180px;[^}]*overflow-y:\s*auto;/);
+});
+
+test('does not present ineligible near misses as matching recommendations', () => {
+  const summary = { innerHTML: '' };
+  const api = hooks({ '#benefit-summary': summary });
+  const payload = validSummary();
+  payload.nearMissBenefits = [{ benefitId: 8, title: '해당 없음 혜택', eligibilityStatus: 'INELIGIBLE', reason: '조건 미충족' }];
+  api.authState.status = 'authenticated';
+  api.homeSummaryState.status = 'ready';
+  api.renderBenefitSummary(payload);
+  assert.match(summary.innerHTML, /나에게 맞는 추천 혜택/);
+  assert.match(summary.innerHTML, /현재 표시할 추천 혜택이 없어요/);
+  assert.doesNotMatch(summary.innerHTML, /해당 없음 혜택/);
 });
 
 test('keeps profile incomplete and eligibility updating states distinct from a completed zero-result summary', () => {
