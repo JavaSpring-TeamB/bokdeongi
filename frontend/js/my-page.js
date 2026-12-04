@@ -1261,6 +1261,7 @@ async function changeConsent(type, agreed) {
         const response = await auth.updateConsent(type, docVersion, agreed);
 
         if (response.status === 204) {
+            if (type === 'SENSITIVE' && !agreed) window.BokdeongiNotifications?.store.refreshAfterProfileSave();
             const refreshed = await loadConsentStatus({ render: false });
             if (!refreshed) {
                 showToast('변경 결과를 다시 확인하지 못했어요. 동의 상태가 확인되기 전에는 저장 완료로 표시하지 않습니다.');
@@ -1721,6 +1722,9 @@ async function saveProfile(form) {
             error.focus();
         }
     } finally {
+        if (savedSteps.length && sessionId === profileSessionId) {
+            window.BokdeongiNotifications?.store.refreshAfterProfileSave();
+        }
         profileSaving = false;
         if (document.body.contains(form)) setProfileSaving(form, false);
     }

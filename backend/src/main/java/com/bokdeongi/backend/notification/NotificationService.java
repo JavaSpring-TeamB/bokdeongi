@@ -28,8 +28,8 @@ import java.util.Set;
  *
  * '신규'는 첫 판정 이후에 새로 해당된 혜택만 뜻한다. 첫 판정(가입 직후) 때 해당된 혜택은
  * 맞춤 혜택 추천 화면에서 이미 보여 주므로 신규 알림으로 쏟아내지 않는다
- * (첫 판정 시각 + 1시간 안에 해당된 것은 첫 판정분으로 본다).
- * 프로필 수정이나 공고 동기화로 새로 해당되면 신규다.
+ * 프로필 등록 완료 후 첫 해당 여부를 판정 결과에서 읽는다.
+ * 분류 정보가 없는 기존 판정은 첫 해당 시각 + 1시간 기준을 적용한다.
  *
  * 한 혜택은 알림 하나로만 보여 준다.
  * 1. 아직 확인하지 않은 신규 해당 → NEW_ELIGIBLE (마감이 7일 이내면 dDay도 채운다)
@@ -110,7 +110,8 @@ public class NotificationService {
         Set<Long> handled = new HashSet<>();
 
         List<CandidateRow> rows = repository.findCandidates(userId);
-        LocalDateTime firstEligibleAt = repository.findFirstEligibleAt(userId);
+        LocalDateTime firstEligibleAt = rows.stream().anyMatch(row -> row.newEligibleNotification() == null)
+                ? repository.findFirstEligibleAt(userId) : null;
         LocalDateTime newAfter = firstEligibleAt == null ? null : firstEligibleAt.plusHours(FIRST_BATCH_HOURS);
         // user_benefits가 여러 줄이면 하나라도 제출·결과 상태인 혜택은 뺀다
         Set<Long> applied = new HashSet<>();
@@ -123,7 +124,9 @@ public class NotificationService {
             }
 
             Integer dDay = closingDDay(row.applyEnd(), today);
-            boolean fresh = isFresh(row.firstEligibleAt(), newAfter);
+            boolean fresh = row.newEligibleNotification() == null
+                    ? isFresh(row.firstEligibleAt(), newAfter)
+                    : row.newEligibleNotification() && row.firstEligibleAt() != null;
 
             if (fresh && row.seenAt() == null) {
                 items.add(item(NotificationType.NEW_ELIGIBLE, row, dDay, false, row.firstEligibleAt()));

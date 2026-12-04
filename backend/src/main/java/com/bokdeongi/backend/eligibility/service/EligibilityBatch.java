@@ -68,7 +68,7 @@ public final class EligibilityBatch {
             EligibilityResult result = judge.judge(profile, ruleList, today, RULES_FAILED.equals(benefit.rulesStatus()));
             Optional<NearMiss> nearMiss = NearMiss.find(profile, ruleList, result, today, benefit.applyEnd(),
                     DATE_ALWAYS.equals(benefit.dateStatus()));
-            out.add(toRow(benefit.id(), result, nearMiss, existing.get(benefit.id()), profileRow.profileVersion(), now));
+            out.add(toRow(benefit.id(), result, nearMiss, existing.get(benefit.id()), profileRow, now));
         }
         return out;
     }
@@ -140,16 +140,18 @@ public final class EligibilityBatch {
     // ---------------------------------------------------------------- 결과
 
     static ResultRow toRow(long benefitId, EligibilityResult result, Optional<NearMiss> nearMiss, StoredResult stored,
-            int profileVersion, LocalDateTime now) {
+            ProfileRow profile, LocalDateTime now) {
         String verdict = result.verdict().name();
         LocalDateTime firstEligible = stored == null ? null : stored.firstEligibleAt();
+        Boolean newEligibleNotification = null;
         if (firstEligible == null && result.verdict() == Verdict.ELIGIBLE) {
+            newEligibleNotification = profile.afterProfileCompletion();
             firstEligible = now; // 처음 해당된 시각은 다시 판정해도 유지 (HOME-02 신규 배지)
         }
         return new ResultRow(benefitId, verdict, stored == null ? null : stored.result(), nearMiss.isPresent(),
                 nearMiss.map(EligibilityBatch::nearMissReason).orElse(null),
-                JsonText.writeStrings(result.missingFields()), traceJson(result.trace()), profileVersion,
-                firstEligible, now, stored != null);
+                JsonText.writeStrings(result.missingFields()), traceJson(result.trace()), profile.profileVersion(),
+                firstEligible, newEligibleNotification, now, stored != null);
     }
 
     /** "2027년 3월 2일부터 나이 조건을 충족해요" (eligibility_results.near_miss_reason, 200자 이내) */

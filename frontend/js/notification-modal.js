@@ -1,14 +1,15 @@
 /* Home announcement driven by the shared notification snapshot. */
 (() => {
-  const store = window.BokdeongiNotifications?.store;
+  const notifications = window.BokdeongiNotifications;
+  const store = notifications?.store;
   const dialog = document.querySelector('#notification-modal');
   if (!store || !dialog) return;
   const title = document.querySelector('#notification-modal-title');
   const description = document.querySelector('#notification-modal-description');
   const summary = document.querySelector('#notification-modal-summary');
-  const shownKey = 'bokdeongi-notification-modal-shown';
   let lastOpener = null;
-  let shownInMemory = false;
+  let authenticated = (window.BokdeongiAuth?.getAuthenticationState() ?? 'authenticated') === 'authenticated';
+  let activePage = true;
   const waitingDialogs = new Map();
   const node = (tag, className, value) => {
     const result = document.createElement(tag);
@@ -16,14 +17,6 @@
     if (value !== undefined) result.textContent = value;
     return result;
   };
-  function wasShown() {
-    if (shownInMemory) return true;
-    try { return sessionStorage.getItem(shownKey) === 'shown'; } catch { return false; }
-  }
-  function rememberShown() {
-    shownInMemory = true;
-    try { sessionStorage.setItem(shownKey, 'shown'); } catch { /* Memory still prevents repeats on this page. */ }
-  }
   function cancelWaiting() {
     waitingDialogs.forEach((listener, other) => other.removeEventListener('close', listener));
     waitingDialogs.clear();
@@ -40,13 +33,11 @@
       other.addEventListener('close', onClose);
     });
   }
-  function summaryCard(type, itemCount, items) {
-    if (!itemCount) return null;
+  function summaryCard(type, itemCount, example) {
     const isDeadline = type === 'CLOSING_SOON';
     const card = node('section', `notification-modal__card${isDeadline ? ' notification-modal__card--deadline' : ''}`);
     card.append(node('strong', 'notification-modal__card-heading', isDeadline ? '7일 이내 마감되는 혜택' : '새로 신청 가능한 혜택'));
     card.append(node('span', 'notification-modal__card-count', `${itemCount}건`));
-    const example = items[0];
     if (example) {
       const representative = node('p', 'notification-modal__example');
       representative.append(node('span', '', example.title));
@@ -57,7 +48,7 @@
   }
   function close() { if (dialog.open) dialog.close(); }
   function tryShow() {
-    if (!store.hasProvider()) { cancelWaiting(); return false; }
+    if (!activePage || !authenticated || !store.hasProvider()) { cancelWaiting(); return false; }
     if (dialog.open) return false;
     const state = store.getState();
     if (!state.initialized || state.loading || state.error || !state.popup) {
@@ -68,22 +59,38 @@
     const deadlineCount = state.popup.closingSoonCount;
     if (!Number.isSafeInteger(newCount) || newCount < 0
       || !Number.isSafeInteger(deadlineCount) || deadlineCount < 0
-      || newCount + deadlineCount <= 0 || wasShown()) {
+      || newCount + deadlineCount <= 0) {
+      cancelWaiting();
+      return false;
+    }
+    const groups = notifications.popupGroups(state);
+    const history = notifications.readPopupHistory();
+    const cards = groups.map(({ type, count, items }) => {
+      const shown = history[type] ?? { count: 0, keys: [] };
+      const unshown = items.find((item) => !shown.keys.includes(notifications.popupItemKey(item)));
+      return { type, count, example: unshown ?? items[0],
+        changed: count > 0 && (Boolean(unshown) || (count > items.length && count > shown.count)) };
+    });
+    if (!cards.some(({ changed }) => changed)) {
       cancelWaiting();
       return false;
     }
     const otherDialogs = [...document.querySelectorAll('dialog[open]')].filter((other) => other !== dialog);
     if (otherDialogs.length) { waitForDialogs(otherDialogs); return false; }
     cancelWaiting();
-    const items = state.items.filter((item) => !item.read);
-    const newItems = items.filter((item) => item.type === 'NEW_ELIGIBLE');
-    const deadlineItems = items.filter((item) => item.type === 'CLOSING_SOON');
     title.textContent = newCount ? '새로운 맞춤 혜택이 있어요!' : '마감이 가까운 혜택이 있어요!';
     description.textContent = newCount ? '지난번 확인 이후 달라진 혜택을 확인해 보세요.' : '신청 기간이 끝나기 전에 혜택을 확인해 보세요.';
-    summary.replaceChildren(...[summaryCard('NEW_ELIGIBLE', newCount, newItems), summaryCard('CLOSING_SOON', deadlineCount, deadlineItems)].filter(Boolean));
+    summary.replaceChildren(...cards.filter(({ count }) => count)
+      .map(({ type, count, example }) => summaryCard(type, count, example)));
     lastOpener = typeof document.activeElement?.focus === 'function' ? document.activeElement : null;
     try { dialog.showModal(); } catch { return false; }
-    rememberShown();
+    for (const { type, count, items } of groups) {
+      if (!count) continue;
+      const keys = new Set(history[type]?.keys);
+      items.forEach((item) => keys.add(notifications.popupItemKey(item)));
+      history[type] = { keys: [...keys], count };
+    }
+    notifications.writePopupHistory(history);
     return true;
   }
   function localPreview(mode = 'both') {
@@ -98,19 +105,21 @@
   dialog.addEventListener('click', (event) => {
     if (event.target.closest('[data-notification-modal-close]')) close();
   });
-  dialog.addEventListener('close', () => { lastOpener?.focus(); lastOpener = null; });
+  dialog.addEventListener('close', () => {
+    lastOpener?.focus(); lastOpener = null;
+    queueMicrotask(tryShow);
+  });
   window.addEventListener('bokdeongi:auth-state-change', (event) => {
     const status = event.detail?.status;
-    if (status === 'checking') { close(); cancelWaiting(); }
-    else if (status === 'unauthenticated' || status === 'error' || event.detail?.accountChanged) {
+    authenticated = status === 'authenticated';
+    if (!authenticated || event.detail?.accountChanged) {
       close(); cancelWaiting();
-      if (!event.detail?.preserveNotificationHistory) {
-        shownInMemory = false;
-        try { sessionStorage.removeItem(shownKey); } catch { /* 저장소 접근 불가 */ }
-      }
+    } else {
+      tryShow();
     }
   });
-  window.addEventListener('pagehide', cancelWaiting);
+  window.addEventListener('pagehide', () => { activePage = false; close(); cancelWaiting(); });
+  window.addEventListener('pageshow', () => { activePage = true; });
   store.subscribe(() => { tryShow(); });
   tryShow();
   window.BokdeongiNotificationModal = Object.freeze({ tryShow, close, preview: localPreview });

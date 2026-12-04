@@ -426,11 +426,14 @@ test('refreshes HOME-01 after rejudgment and replaces stale counts with the late
   refreshed.recommendations = [{ benefitId: 7, title: '새 추천', eligibilityStatus: 'ELIGIBLE', reason: '새 판정' }];
   const responses = [updating, refreshed];
   const paths = [];
+  let notificationRefreshes = 0;
+  api.window.BokdeongiNotifications = { store: { refreshAfterEligibility() { notificationRefreshes++; } } };
   api.window.BokdeongiAuth = { authenticatedFetch: async (path) => {
     paths.push(path);
     return { ok: true, json: async () => responses.shift() };
   } };
   await api.loadHomeSummary();
+  assert.equal(notificationRefreshes, 0);
   assert.match(summary.innerHTML, /자격 판정 결과를 분석하고 있어요/);
   assert.doesNotMatch(summary.innerHTML, /0건/);
   const callback = api.timers.find((timer) => timer);
@@ -442,6 +445,7 @@ test('refreshes HOME-01 after rejudgment and replaces stale counts with the late
   assert.match(summary.innerHTML, /전체 분석 4건/);
   assert.match(summary.innerHTML, /새 추천/);
   assert.deepEqual(paths, ['/api/home/summary', '/api/home/summary']);
+  assert.equal(notificationRefreshes, 1);
 });
 
 test('places recommendation reasons below the title and links to benefit details', () => {

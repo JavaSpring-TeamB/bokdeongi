@@ -7,17 +7,103 @@ const vm = require('node:vm');
 const dataSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'notification-data.js'), 'utf8');
 const mockSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'notification-mock.js'), 'utf8');
 function harness({ host = 'localhost', enabled = true } = {}) {
-  const window = { location: { protocol: 'http:', hostname: host }, addEventListener() {} };
+  const timers = new Map();
+  const storage = new Map();
+  let timerId = 0;
+  const window = { location: { protocol: 'http:', hostname: host }, addEventListener() {},
+    setTimeout(callback) { const id = ++timerId; timers.set(id, callback); return id; },
+    clearTimeout(id) { timers.delete(id); } };
+  const sessionStorage = { getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) };
   const document = { documentElement: { dataset: { enableNotificationMock: String(enabled) } } };
-  const context = { window, document, setTimeout, Date, Promise, Map, Set, Object, Number, String, Error };
+  const context = { window, document, sessionStorage, setTimeout, Date, Promise, Map, Set, Object, Number, String, Error };
   vm.createContext(context);
   vm.runInContext(dataSource, context);
   vm.runInContext(mockSource, context);
-  return { data: window.BokdeongiNotifications, mock: window.BokdeongiNotificationMock };
+  return { data: window.BokdeongiNotifications, mock: window.BokdeongiNotificationMock, timers,
+    runTimer() { const [id, callback] = timers.entries().next().value; timers.delete(id); callback(); } };
 }
 const sample = { id: 'n-1', benefitId: 17, title: '혜택', type: 'NEW_ELIGIBLE', message: '안내',
   receivedAt: '2026-12-01T09:00:00+09:00', readAt: null, applyEnd: '2026-12-04', dDay: 3,
   eligibilityStatus: 'ELIGIBLE', destination: { kind: 'BENEFIT_DETAIL' } };
+
+const pause = () => new Promise(setImmediate);
+const page = (items, count = items.length) => ({
+  items, unreadCount: count, popup: { newEligibleCount: count, closingSoonCount: 0 }
+});
+
+test('a saved profile waits for eligibility, coalesces rapid saves, then refreshes notifications once', async () => {
+  const h = harness();
+  const requests = [];
+  let finishFirstCheck;
+  const store = h.data.createStore({
+    markRead() {}, markAllRead() {},
+    isEligibilityUpdating() {
+      requests.push('status');
+      return requests.length === 1 ? new Promise((resolve) => { finishFirstCheck = resolve; }) : false;
+    },
+    async getSnapshot() { requests.push('notifications'); return page([sample]); }
+  });
+  store.setAuthStatus('authenticated');
+  store.refreshAfterProfileSave();
+  store.refreshAfterProfileSave();
+  assert.deepEqual(requests, ['status']);
+  finishFirstCheck(false);
+  await pause();
+  assert.equal(h.timers.size, 1);
+  assert.equal(store.getState().unreadCount, 0);
+  h.runTimer();
+  await pause();
+  assert.deepEqual(requests, ['status', 'status', 'notifications']);
+  assert.equal(store.getState().unreadCount, 1);
+  assert.equal(h.timers.size, 0);
+});
+
+test('profile status polling is bounded and logout cancels a pending check', async () => {
+  const h = harness();
+  let checks = 0;
+  const store = h.data.createStore({
+    markRead() {}, markAllRead() {},
+    async isEligibilityUpdating() { checks++; return true; },
+    async getSnapshot() { assert.fail('No notification request while eligibility is updating'); }
+  });
+  store.setAuthStatus('authenticated');
+  store.refreshAfterProfileSave();
+  await pause();
+  for (let i = 0; i < 10; i++) {
+    assert.equal(h.timers.size, 1);
+    h.runTimer();
+    await pause();
+  }
+  assert.equal(checks, 11);
+  assert.equal(h.timers.size, 0);
+  store.refreshAfterProfileSave();
+  await pause();
+  store.setAuthStatus('unauthenticated');
+  assert.equal(h.timers.size, 0);
+  assert.equal(checks, 12);
+});
+
+test('only a complete current snapshot can forget a shown item so an unread return can show again', async () => {
+  const { data } = harness();
+  const key = data.popupItemKey(sample);
+  data.writePopupHistory({ NEW_ELIGIBLE: { keys: [key], count: 1 } });
+  let response = page([]);
+  const store = data.createStore({ markRead() {}, markAllRead() {}, async getSnapshot() { return response; } });
+  store.setAuthStatus('authenticated');
+  await store.load();
+  assert.equal(data.readPopupHistory().NEW_ELIGIBLE.keys.includes(key), true);
+  response = page([], 31);
+  await store.refreshAfterEligibility();
+  assert.equal(data.readPopupHistory().NEW_ELIGIBLE.keys.includes(key), true);
+  response = page([{ ...sample, read: true }], 0);
+  await store.refreshAfterEligibility();
+  assert.equal(data.readPopupHistory().NEW_ELIGIBLE.keys.includes(key), false);
+  response = page([sample]);
+  await store.refreshAfterEligibility();
+  assert.equal(store.getState().items[0].read, false);
+  assert.equal(data.readPopupHistory().NEW_ELIGIBLE.keys.includes(key), false);
+});
 
 test('normalizes valid types and nullable fields without inventing deadlines', () => {
   const { data } = harness();

@@ -245,7 +245,7 @@ function eligibilityStatisticsMarkup(summary) {
   return `<div class="benefit-summary__statistics" aria-label="맞춤 혜택 통계">
     <div class="benefit-summary__stat benefit-summary__stat--eligible"><span class="benefit-summary__stat-label">자격 조건 충족</span><strong class="benefit-summary__stat-value">${eligibilityCountValue(summary, 'eligibleCount')}</strong><span class="benefit-summary__stat-description">신청 자격에 해당해요</span></div>
     <div class="benefit-summary__stat benefit-summary__stat--conditional"><span class="benefit-summary__stat-label">추가 확인 필요</span><strong class="benefit-summary__stat-value">${eligibilityCountValue(summary, 'conditionalCount')}</strong><span class="benefit-summary__stat-description">조건을 더 확인해 보세요</span></div>
-  </div><div class="benefit-summary__totals"><span>전체 분석 ${eligibilityCountValue(summary, 'totalCount')}</span><span>해당 없음 ${eligibilityCountValue(summary, 'ineligibleCount')}</span></div><p class="benefit-summary__qualification-note"></p>`;
+  </div><div class="benefit-summary__totals"><span>전체 분석 ${eligibilityCountValue(summary, 'totalCount')}</span><span>해당 없음 ${eligibilityCountValue(summary, 'ineligibleCount')}</span></div><p class="benefit-summary__qualification-note">신청 접수 가능 여부는 혜택 상세에서 확인해 주세요.</p>`;
 }
 
 function benefitSummaryMode(data) {
@@ -779,6 +779,7 @@ async function loadHomeSummary({ force = false } = {}) {
     if (!response.ok) throw new Error(`HOME-01 request failed: ${response.status}`);
 
     const payload = await response.json().catch(() => null);
+    if (requestId !== homeSummaryState.requestId) return;
     if (!isHomeSummaryResponse(payload)) throw new Error('Invalid HOME-01 response');
 
     homeSummaryState.data = payload;
@@ -791,11 +792,15 @@ async function loadHomeSummary({ force = false } = {}) {
       }, HOME_SUMMARY_UPDATE_INTERVAL);
     } else if (!payload.eligibilityUpdating) {
       homeSummaryUpdateChecks = 0;
+      void window.BokdeongiNotifications?.store.refreshAfterEligibility();
+    } else {
+      void window.BokdeongiNotifications?.store.load();
     }
   } catch {
     if (requestId !== homeSummaryState.requestId) return;
     homeSummaryState.data = null;
     homeSummaryState.status = 'error';
+    void window.BokdeongiNotifications?.store.load();
   }
   renderHome();
 }
@@ -889,6 +894,7 @@ window.addEventListener('bokdeongi:auth-state-change', (event) => {
 
 window.addEventListener('pageshow', (event) => {
   if (event.persisted && authState.status === 'authenticated') {
+    homeSummaryUpdateChecks = 0;
     void loadHomeSummary({ force: true });
     void loadHomeActivity({ force: true });
   }

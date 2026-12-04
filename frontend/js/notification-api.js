@@ -3,9 +3,10 @@
   function createProvider(auth, store) {
     if (!auth || !store) throw new Error('Notification authentication is unavailable');
     function mapItem(item) {
-      const occurredAt = typeof item.occurredAt === 'string'
-        && /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?$/.test(item.occurredAt)
-        ? `${item.occurredAt}+09:00` : null;
+      const timestamp = typeof item.occurredAt === 'string'
+        ? /^(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?)(Z|[+-]\d\d:\d\d)?$/.exec(item.occurredAt)
+        : null;
+      const occurredAt = timestamp ? `${timestamp[1]}${timestamp[2] ?? '+09:00'}` : null;
       return { id: item.id, type: item.type, benefitId: item.benefitId, title: item.title,
         message: item.type === 'CLOSING_SOON' ? '신청 마감이 가까워요.' : '새롭게 신청 가능한 혜택이 있어요.',
         receivedAt: occurredAt, read: item.read, readAt: null, applyEnd: item.applyEnd,
@@ -40,6 +41,13 @@
       return { refresh: true };
     }
     return Object.freeze({ getSnapshot,
+      async isEligibilityUpdating() {
+        const response = await auth.authenticatedFetch('/api/home/summary');
+        if (!response.ok) throw new Error(`Eligibility status request failed: ${response.status}`);
+        const payload = await response.json();
+        if (typeof payload?.eligibilityUpdating !== 'boolean') throw new Error('Invalid eligibility status');
+        return payload.eligibilityUpdating;
+      },
       async markRead(notificationId) {
         const item = store.getState().items.find((entry) => entry.id === notificationId);
         if (!item || !Number.isSafeInteger(item.benefitId) || item.benefitId <= 0)

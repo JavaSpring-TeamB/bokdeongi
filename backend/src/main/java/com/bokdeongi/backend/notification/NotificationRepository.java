@@ -35,6 +35,7 @@ public class NotificationRepository {
                     b.title,
                     b.apply_end,
                     er.first_eligible_at,
+                    er.new_eligible_notification,
                     er.seen_at,
                     ub.app_status
                 FROM eligibility_results er
@@ -59,13 +60,13 @@ public class NotificationRepository {
                         rs.getObject("apply_end", LocalDate.class),
                         rs.getObject("first_eligible_at", LocalDateTime.class),
                         rs.getObject("seen_at", LocalDateTime.class),
-                        rs.getString("app_status")
+                        rs.getString("app_status"),
+                        rs.getObject("new_eligible_notification", Boolean.class)
                 ));
     }
 
     /**
-     * 회원이 처음 판정받아 '해당'이 나온 시각(첫 판정 배치 시각).
-     * 첫 판정 때 해당된 혜택은 전부 first_eligible_at이 이 시각이라 '새로 생긴' 알림에서 뺀다.
+     * 기존 미분류 판정의 신규 여부를 판단할 때 쓰는 회원별 최초 해당 시각.
      */
     public LocalDateTime findFirstEligibleAt(long userId) {
         String sql = """
@@ -118,7 +119,8 @@ public class NotificationRepository {
             LocalDate applyEnd,
             LocalDateTime firstEligibleAt,
             LocalDateTime seenAt,
-            String appStatus
+            String appStatus,
+            Boolean newEligibleNotification
     ) {
     }
 }

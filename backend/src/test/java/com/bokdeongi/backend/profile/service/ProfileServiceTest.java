@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 import com.bokdeongi.backend.profile.dto.request.ProfileStep1Request;
@@ -63,6 +64,26 @@ class ProfileServiceTest {
                 "v1.0",
                 incomeCalculationService
         );
+    }
+
+    @Test
+    void shouldKeepTheOriginalProfileCompletionVersionAfterEdits() {
+        long userId = 77L;
+        User user = new User("profile@example.com", "test-hash", "테스트", "01000000000", null);
+        user.updateProfileStep3(null, null, null, null, null);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+        profileService.completeProfile(userId);
+        int completionVersion = user.getProfileVersion();
+        assertEquals(completionVersion, ReflectionTestUtils.getField(user, "profileCompletedVersion"));
+
+        user.updateProfileStep4("[\"JA0302\"]");
+        profileService.completeProfile(userId);
+
+        assertEquals(completionVersion + 1, user.getProfileVersion());
+        assertEquals(completionVersion, ReflectionTestUtils.getField(user, "profileCompletedVersion"));
+        verify(eventPublisher).publishEvent(new ProfileChangedEvent(userId));
     }
 
     /**

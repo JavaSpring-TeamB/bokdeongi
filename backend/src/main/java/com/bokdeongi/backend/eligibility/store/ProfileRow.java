@@ -13,5 +13,5 @@ public record ProfileRow(long userId, LocalDate birthDate, String gender, String
         BigDecimal medianIncomePct, Integer householdSize, String householdTypeCodesJson, String statusCodesJson,
         String housingType, Boolean hasHouse, String maritalStatus, Integer childrenCount,
         Integer youngestChildBirthYear, String welfareStatus, String answersJson, String sensitiveCodesJson,
-        int profileVersion) {
+        int profileVersion, boolean afterProfileCompletion) {
 }
