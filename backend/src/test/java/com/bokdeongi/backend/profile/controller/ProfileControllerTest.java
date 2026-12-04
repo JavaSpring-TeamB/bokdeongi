@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
+import com.bokdeongi.backend.profile.dto.response.ProfileSensitiveResponse;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -369,6 +370,120 @@ class ProfileControllerTest {
                 () -> profileController.saveProfileStep2(
                         null,
                         request
+                )
+        );
+
+        assertEquals(
+                HttpStatus.UNAUTHORIZED,
+                exception.getStatusCode()
+        );
+
+        verifyNoInteractions(profileService);
+    }
+
+    @Test
+    void shouldReturnSensitiveProfileForAuthenticatedUser() {
+        var expected = new ProfileSensitiveResponse(
+                true,
+                List.of("JA0302")
+        );
+
+        when(profileService.getSensitiveProfile(USER_ID))
+                .thenReturn(expected);
+
+        var response = profileController.getSensitiveProfile(
+                authentication
+        );
+
+        assertEquals(
+                HttpStatus.OK,
+                response.getStatusCode()
+        );
+
+        assertEquals(
+                "no-store",
+                response.getHeaders().getCacheControl()
+        );
+
+        assertEquals(expected, response.getBody());
+
+        verify(profileService)
+                .getSensitiveProfile(USER_ID);
+    }
+
+    @Test
+    void shouldReturnNoSensitiveCodesWhenNotAgreed() {
+        var expected = new ProfileSensitiveResponse(
+                false,
+                null
+        );
+
+        when(profileService.getSensitiveProfile(USER_ID))
+                .thenReturn(expected);
+
+        var response = profileController.getSensitiveProfile(
+                authentication
+        );
+
+        assertEquals(
+                HttpStatus.OK,
+                response.getStatusCode()
+        );
+
+        assertEquals(
+                "no-store",
+                response.getHeaders().getCacheControl()
+        );
+
+        assertNotNull(response.getBody());
+        assertFalse(response.getBody().sensitiveAgreed());
+        assertNull(response.getBody().sensitiveCodes());
+    }
+
+    @Test
+    void shouldRejectSensitiveProfileWithoutAuthentication() {
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> profileController.getSensitiveProfile(null)
+        );
+
+        assertEquals(
+                HttpStatus.UNAUTHORIZED,
+                exception.getStatusCode()
+        );
+
+        verifyNoInteractions(profileService);
+    }
+
+    @Test
+    void shouldRejectUnauthenticatedSensitiveProfileRequest() {
+        when(authentication.isAuthenticated())
+                .thenReturn(false);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> profileController.getSensitiveProfile(
+                        authentication
+                )
+        );
+
+        assertEquals(
+                HttpStatus.UNAUTHORIZED,
+                exception.getStatusCode()
+        );
+
+        verifyNoInteractions(profileService);
+    }
+
+    @Test
+    void shouldRejectInvalidSensitiveProfileUserId() {
+        when(authentication.getName())
+                .thenReturn("anonymousUser");
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> profileController.getSensitiveProfile(
+                        authentication
                 )
         );
 

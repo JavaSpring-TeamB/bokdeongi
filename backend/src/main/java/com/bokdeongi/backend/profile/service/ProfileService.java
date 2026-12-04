@@ -20,6 +20,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import com.bokdeongi.backend.profile.entity.Region;
 import com.bokdeongi.backend.profile.repository.RegionRepository;
+import com.bokdeongi.backend.profile.dto.response.ProfileSensitiveResponse;
 
 import java.math.BigDecimal;
 import java.time.Year;
@@ -135,6 +136,53 @@ public class ProfileService {
                 user.getProfileStep(),
                 user.getProfileCompletedAt() != null,
                 user.getProfileCompletedAt()
+        );
+    }
+
+    /**
+     * 로그인한 회원 본인의 민감정보 조회.
+     *
+     * 최신 민감정보 동의 상태를 확인하고,
+     * 동의한 경우에만 저장된 특수 상황 코드를 반환한다.
+     */
+    @Transactional
+    public ProfileSensitiveResponse getSensitiveProfile(Long userId) {
+
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "회원을 찾을 수 없습니다."
+                ));
+
+        // 최신 민감정보 동의 이력 조회
+        UserConsent latestSensitiveConsent = userConsentRepository
+                .findTopByUserIdAndConsentTypeOrderByActedAtDescIdDesc(
+                        userId,
+                        "SENSITIVE"
+                )
+                .orElse(null);
+
+        boolean sensitiveAgreed =
+                latestSensitiveConsent != null
+                        && Boolean.TRUE.equals(
+                        latestSensitiveConsent.getAgreed()
+                );
+
+        // 미동의 또는 동의 철회 상태에서는 반환하지 않는다.
+        if (!sensitiveAgreed) {
+            return new ProfileSensitiveResponse(
+                    false,
+                    null
+            );
+        }
+
+        // JPA Converter를 통해 복호화된 JSON을 코드 목록으로 변환
+        List<String> sensitiveCodes =
+                parseCodes(user.getSensitiveEnc());
+
+        return new ProfileSensitiveResponse(
+                true,
+                sensitiveCodes
         );
     }
 

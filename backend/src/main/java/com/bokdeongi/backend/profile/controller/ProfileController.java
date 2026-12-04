@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import com.bokdeongi.backend.profile.dto.response.ProfileSensitiveResponse;
+import io.swagger.v3.oas.annotations.Operation;
 
 /**
  * 회원 프로필 관리 API 컨트롤러.
@@ -54,6 +56,26 @@ public class ProfileController {
                 profileService.getProfile(userId);
 
         return profileResponse(response);
+    }
+
+    /**
+     * 로그인한 회원 본인의 민감정보 조회.
+     */
+    @Operation(
+            summary = "민감정보 조회",
+            description = "민감정보 수집에 동의한 회원의 "
+                    + "저장된 특수 상황 코드를 반환합니다."
+    )
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/sensitive")
+    public ResponseEntity<ProfileSensitiveResponse> getSensitiveProfile(
+            Authentication authentication
+    ) {
+        Long userId = getAuthenticatedUserId(authentication);
+
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(profileService.getSensitiveProfile(userId));
     }
 
     /**

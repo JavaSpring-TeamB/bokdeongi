@@ -16,6 +16,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.bokdeongi.backend.profile.dto.request.ProfileStep1Request;
 import com.bokdeongi.backend.profile.entity.Region;
 import com.bokdeongi.backend.profile.dto.request.ProfileStep2Request;
+import com.bokdeongi.backend.profile.dto.response.ProfileSensitiveResponse;
 
 import java.time.LocalDate;
 import java.math.BigDecimal;
@@ -1665,6 +1666,158 @@ class ProfileServiceTest {
         assertEquals(
                 "ProfileResponse[profile data redacted]",
                 responseText
+        );
+    }
+
+    private ProfileService createSensitiveProfileService() {
+        return new ProfileService(
+                userRepository,
+                regionRepository,
+                new ObjectMapper(),
+                userConsentRepository,
+                eventPublisher,
+                "v1.0",
+                incomeCalculationService
+        );
+    }
+
+    private void mockSensitiveProfile(
+            Long userId,
+            String sensitiveJson,
+            Boolean agreed
+    ) {
+        User user = mock(User.class);
+
+        when(user.getSensitiveEnc())
+                .thenReturn(sensitiveJson);
+
+        when(userRepository.findByIdForUpdate(userId))
+                .thenReturn(Optional.of(user));
+
+        Optional<UserConsent> consent = agreed == null
+                ? Optional.empty()
+                : Optional.of(new UserConsent(
+                user, "SENSITIVE", "v1.0", agreed
+        ));
+
+        when(userConsentRepository
+                .findTopByUserIdAndConsentTypeOrderByActedAtDescIdDesc(
+                        userId, "SENSITIVE"
+                ))
+                .thenReturn(consent);
+    }
+
+    @Test
+    void shouldReturnSavedSensitiveCodesWhenAgreed() {
+        Long userId = 1L;
+
+        mockSensitiveProfile(
+                userId, "[\"JA0302\"]", true
+        );
+
+        var response = createSensitiveProfileService()
+                .getSensitiveProfile(userId);
+
+        assertTrue(response.sensitiveAgreed());
+        assertEquals(
+                List.of("JA0302"),
+                response.sensitiveCodes()
+        );
+
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void shouldReturnEmptySensitiveCodesWhenAgreed() {
+        Long userId = 1L;
+
+        mockSensitiveProfile(userId, "[]", true);
+
+        var response = createSensitiveProfileService()
+                .getSensitiveProfile(userId);
+
+        assertTrue(response.sensitiveAgreed());
+        assertEquals(List.of(), response.sensitiveCodes());
+    }
+
+    @Test
+    void shouldReturnNullWhenSensitiveInputWasSkipped() {
+        Long userId = 1L;
+
+        mockSensitiveProfile(userId, null, true);
+
+        var response = createSensitiveProfileService()
+                .getSensitiveProfile(userId);
+
+        assertTrue(response.sensitiveAgreed());
+        assertNull(response.sensitiveCodes());
+    }
+
+    @Test
+    void shouldHideSensitiveCodesWhenConsentWithdrawn() {
+        Long userId = 1L;
+
+        // 기존 데이터가 남아 있어도 반환하지 않아야 한다.
+        mockSensitiveProfile(
+                userId, "[\"JA0302\"]", false
+        );
+
+        var response = createSensitiveProfileService()
+                .getSensitiveProfile(userId);
+
+        assertFalse(response.sensitiveAgreed());
+        assertNull(response.sensitiveCodes());
+    }
+
+    @Test
+    void shouldHideSensitiveCodesWithoutConsentHistory() {
+        Long userId = 1L;
+
+        mockSensitiveProfile(
+                userId, "[\"JA0302\"]", null
+        );
+
+        var response = createSensitiveProfileService()
+                .getSensitiveProfile(userId);
+
+        assertFalse(response.sensitiveAgreed());
+        assertNull(response.sensitiveCodes());
+    }
+
+    @Test
+    void shouldRejectSensitiveProfileForMissingUser() {
+        Long userId = 1L;
+
+        when(userRepository.findByIdForUpdate(userId))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> profileService.getSensitiveProfile(userId)
+        );
+
+        assertEquals(
+                HttpStatus.NOT_FOUND,
+                exception.getStatusCode()
+        );
+
+        verifyNoInteractions(userConsentRepository);
+    }
+
+    @Test
+    void shouldNotExposeSensitiveCodesInToString() {
+        var response = new ProfileSensitiveResponse(
+                true,
+                List.of("JA0302")
+        );
+
+        assertFalse(
+                response.toString().contains("JA0302")
+        );
+
+        assertEquals(
+                "ProfileSensitiveResponse[sensitive data redacted]",
+                response.toString()
         );
     }
 }
