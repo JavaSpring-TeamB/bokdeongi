@@ -5,6 +5,7 @@
   let accessToken = null;
   let accessTokenExpiresAt = null;
   let authenticationState = 'checking';
+  let verifiedSession = false;
   let refreshPromise = null;
   let logoutPromise = null;
   let authenticationGeneration = 0;
@@ -34,17 +35,20 @@
 
   function setAuthenticationState(status, accountChanged = false, preserveNotificationHistory = false) {
     if (!AUTH_STATES.has(status)) return;
+    const keepNotificationHistory = preserveNotificationHistory || status === 'error';
     authenticationState = status;
-    if ((status === 'unauthenticated' || status === 'error' || accountChanged) && !preserveNotificationHistory) {
+    if (status === 'authenticated') verifiedSession = true;
+    else if (status === 'unauthenticated') verifiedSession = false;
+    if ((status === 'unauthenticated' || accountChanged) && !keepNotificationHistory) {
       try { sessionStorage.removeItem('bokdeongi-notification-modal-shown'); } catch { /* 저장소 접근 불가 */ }
     }
-    if (status !== 'authenticated') {
+    if (status === 'unauthenticated' || accountChanged) {
       accountName = null;
       profileNameRequestId += 1;
     }
     renderHeaderAuthentication();
     window.dispatchEvent(new CustomEvent('bokdeongi:auth-state-change', {
-      detail: { status, accountChanged, preserveNotificationHistory }
+      detail: { status, accountChanged, preserveNotificationHistory: keepNotificationHistory }
     }));
     if (status === 'authenticated') loadHeaderAccountName();
   }
@@ -66,7 +70,7 @@
     button.type = 'button';
     button.className = 'auth-links__logout';
     button.dataset.authLogout = 'true';
-    button.disabled = logoutPending;
+    button.disabled = logoutPending || authenticationState !== 'authenticated';
     button.textContent = logoutPending ? '로그아웃 중…' : '로그아웃';
     return button;
   }
@@ -81,7 +85,7 @@
 
     document.querySelectorAll('.auth-links, .mobile-auth-links').forEach((container) => {
       container.replaceChildren();
-      if (authenticationState === 'checking') {
+      if (authenticationState === 'checking' && !verifiedSession) {
         const status = document.createElement('span');
         status.className = 'auth-links__status';
         status.setAttribute('aria-live', 'polite');
@@ -89,7 +93,7 @@
         container.append(status);
         return;
       }
-      if (isAuthenticated) {
+      if (isAuthenticated || verifiedSession && (authenticationState === 'checking' || authenticationState === 'error')) {
         const account = document.createElement('span');
         account.className = 'auth-links__account';
         const name = document.createElement('span');
@@ -98,6 +102,13 @@
         name.title = name.textContent;
         account.append(name, createLogoutButton());
         container.append(account);
+        if (authenticationState !== 'authenticated') {
+          const status = document.createElement('span');
+          status.className = 'auth-links__status';
+          status.setAttribute('aria-live', 'polite');
+          status.textContent = authenticationState === 'checking' ? '로그인 상태 갱신 중…' : '연결을 확인하지 못했어요.';
+          container.append(status);
+        }
         if (headerMessage) {
           const message = document.createElement('span');
           message.className = 'auth-links__message';
@@ -105,6 +116,15 @@
           message.textContent = headerMessage;
           container.append(message);
         }
+        if (authenticationState === 'error') container.append(createRetryButton());
+        return;
+      }
+      if (authenticationState === 'error') {
+        const status = document.createElement('span');
+        status.className = 'auth-links__status';
+        status.setAttribute('aria-live', 'polite');
+        status.textContent = '로그인 상태를 확인하지 못했어요.';
+        container.append(status, createRetryButton());
         return;
       }
       container.append(
@@ -112,6 +132,15 @@
         createLink('signup-account.html', '회원가입', 'auth-links__signup')
       );
     });
+  }
+
+  function createRetryButton() {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'auth-links__logout';
+    button.dataset.authRetry = 'true';
+    button.textContent = '다시 확인';
+    return button;
   }
 
   function setHeaderAccountName(name) {
@@ -164,7 +193,7 @@
   async function getCsrfToken() {
     let response;
     try {
-      response = await fetch(getApiUrl('/api/auth/csrf'), { credentials: 'include' });
+      response = await fetchAuthRequest('/api/auth/csrf', { credentials: 'include' });
     } catch (error) {
       if (error instanceof AuthRequestError) throw error;
       throw new AuthRequestError('network');
@@ -177,37 +206,64 @@
     return payload;
   }
 
+  async function fetchAuthRequest(path, options) {
+    if (typeof AbortController === 'undefined') return fetch(getApiUrl(path), options);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      return await fetch(getApiUrl(path), { ...options, signal: controller.signal });
+    } catch (error) {
+      if (controller.signal.aborted) throw new AuthRequestError('timeout');
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function withRefreshLock(callback) {
+    if (typeof navigator === 'undefined' || !navigator.locks?.request) return callback();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      return await navigator.locks.request(`bokdeongi-auth-refresh:${apiBaseUrl}`, {
+        mode: 'exclusive', signal: controller.signal
+      }, callback);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function runRefreshAuthentication(generation) {
     if (!isCurrentAuthenticationGeneration(generation)) return authenticationState;
     setAuthenticationState('checking');
     try {
-      const csrf = await getCsrfToken();
-      if (!isCurrentAuthenticationGeneration(generation)) return authenticationState;
-      let response;
-      try {
-        response = await fetch(getApiUrl('/api/auth/refresh'), {
+      const response = await withRefreshLock(async () => {
+        if (!isCurrentAuthenticationGeneration(generation)) return null;
+        const csrf = await getCsrfToken();
+        if (!isCurrentAuthenticationGeneration(generation)) return null;
+        return fetchAuthRequest('/api/auth/refresh', {
           method: 'POST',
           credentials: 'include',
           headers: { [csrf.headerName]: csrf.token }
         });
-      } catch (error) {
-        if (error instanceof AuthRequestError) throw error;
-        throw new AuthRequestError('network');
-      }
-
+      });
+      if (!isCurrentAuthenticationGeneration(generation)) return authenticationState;
       const payload = await readJson(response);
       if (!isCurrentAuthenticationGeneration(generation)) return authenticationState;
       if (!response.ok || !acceptAccessToken(payload)) {
-        clearAuthentication();
-        setAuthenticationState(response.status === 401 || (payload && payload.code === 'AUTH_004') ? 'unauthenticated' : 'error');
+        if (response.status === 401) {
+          clearAuthentication();
+          setAuthenticationState('unauthenticated');
+        } else {
+          setAuthenticationState('error');
+        }
         return authenticationState;
       }
 
       setAuthenticationState('authenticated');
       return authenticationState;
     } catch {
-      clearAuthentication();
-      setAuthenticationState('error');
+      if (isCurrentAuthenticationGeneration(generation)) setAuthenticationState('error');
       return authenticationState;
     }
   }
@@ -242,6 +298,11 @@
 
   async function authenticatedFetch(path, options = {}) {
     if (logoutPending) throw new AuthRequestError('logout-pending');
+    if (authenticationState !== 'authenticated'
+        || accessTokenExpiresAt !== null && Date.now() >= accessTokenExpiresAt - 15000) {
+      const status = await refreshAuthentication();
+      if (status !== 'authenticated') throw new AuthRequestError(status === 'unauthenticated' ? 'unauthenticated' : 'auth-unavailable');
+    }
     const { shouldRefreshOnUnauthorized, ...requestOptions } = options;
     const generation = authenticationGeneration;
     const response = await sendAuthenticatedRequest(path, requestOptions);
@@ -260,13 +321,10 @@
     if (!isCurrentAuthenticationGeneration(generation)) return response;
 
     const status = await refreshAuthentication();
+    if (status === 'error') throw new AuthRequestError('auth-unavailable');
     if (status !== 'authenticated' || !isCurrentAuthenticationGeneration(generation)) return response;
 
     const retriedResponse = await sendAuthenticatedRequest(path, requestOptions);
-    if (retriedResponse.status === 401 && isCurrentAuthenticationGeneration(generation)) {
-      clearAuthentication();
-      setAuthenticationState('unauthenticated');
-    }
     return retriedResponse;
   }
 
@@ -374,6 +432,10 @@
   });
 
   document.addEventListener('click', async (event) => {
+    if (event.target.closest('[data-auth-retry]')) {
+      await refreshAuthentication();
+      return;
+    }
     const logoutButton = event.target.closest('[data-auth-logout]');
     if (!logoutButton || logoutButton.disabled) return;
     event.preventDefault();

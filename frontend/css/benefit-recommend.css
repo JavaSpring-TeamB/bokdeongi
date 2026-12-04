@@ -599,6 +599,10 @@
     text-align: right;
 }
 
+.recommend-card--conditional .recommend-card__period-needs-notice dd {
+    color: var(--color-warning-strong);
+}
+
 .recommend-card__conditional-notice {
     padding: var(--space-sm) var(--space-md);
     border-radius: var(--radius-md);
@@ -666,10 +670,27 @@
     flex: 1 1 100px;
 }
 
-.conditional-question__choices .bk-btn.is-selected {
-    border-color: var(--color-primary);
-    background: var(--color-primary-light);
-    color: var(--color-primary-text);
+.recommend-card--conditional .conditional-question__choices .bk-btn--outline {
+    color: var(--color-text-secondary);
+}
+
+.recommend-card--conditional .conditional-question__choices .bk-btn--outline:hover:not(:disabled):not(.is-selected) {
+    border-color: color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
+    background: color-mix(in srgb, var(--color-warning-light) 55%, var(--color-white));
+}
+
+.recommend-card--conditional .conditional-question__choices .bk-btn--outline.is-selected {
+    border-color: var(--color-warning);
+    background: var(--color-warning-light);
+    color: var(--color-warning-strong);
+}
+
+[data-theme="dark"] .recommend-card--conditional .conditional-question__choices .bk-btn--outline.is-selected:hover:not(:disabled) {
+    background: var(--color-status-yellow-bg);
+}
+
+.recommend-card--conditional .conditional-question__choices .bk-btn--outline:focus-visible {
+    outline-color: var(--color-warning);
 }
 
 .conditional-question__selection {
