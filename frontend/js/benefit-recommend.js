@@ -52,6 +52,18 @@
     let hashtagRequestKey = null;
     let hashtagOptions = [];
     let recommendationUpdating = false;
+    let hashtagStatusMessage = '';
+    let hashtagStatusRole = 'status';
+    let hashtagRetryAvailable = false;
+    let preserveHashtagCountsDuringLoad = false;
+    let recommendationUpdateError = '';
+    const UPDATE_CHECK_INTERVAL = 3000;
+    const MAX_UPDATE_CHECKS = 10;
+    let updateCheckTimer = null;
+    let updateCheckGeneration = 0;
+    let updateCheckCount = 0;
+    let updateCheckStopped = false;
+    let pageActive = true;
     const questionSelections = new Map();
     const submittingBenefitIds = new Set();
     const savedAnswersByKey = new Map();
@@ -315,13 +327,18 @@
     }
 
     function clearHashtagUi() {
+        stopUpdateChecks(true);
         latestHashtagRequestId += 1;
         hashtagLoadState = 'idle';
         hashtagRequestKey = null;
         hashtagOptions = [];
+        preserveHashtagCountsDuringLoad = false;
+        hashtagStatusMessage = '';
+        hashtagRetryAvailable = false;
         queryState.hashtag = '';
         hashtagList().replaceChildren();
         hashtagSection().hidden = true;
+        renderUpdateStatus();
     }
 
     function parseHashtagPayload(payload) {
@@ -351,60 +368,91 @@
         return [state.region, state.field].join('|');
     }
 
-    function renderHashtagMessage(message, options = {}) {
-        const section = hashtagSection();
-        const list = hashtagList();
-        section.hidden = false;
-        const state = document.createElement('p');
-        state.className = 'recommend-hashtag-message';
-        state.setAttribute('role', options.role || 'status');
-        state.textContent = message;
-        const fragment = document.createDocumentFragment();
-        fragment.append(state);
-        if (options.retry) {
-            const retry = document.createElement('button');
-            retry.type = 'button';
-            retry.className = 'bk-btn bk-btn--secondary bk-btn--sm';
-            retry.textContent = options.retryLabel || '다시 시도';
-            retry.addEventListener('click', () => loadHashtags({ force: true }));
-            fragment.append(retry);
+    function stopUpdateChecks(reset = false) {
+        if (updateCheckTimer !== null) window.clearTimeout(updateCheckTimer);
+        updateCheckTimer = null;
+        updateCheckGeneration += 1;
+        if (reset) {
+            updateCheckCount = 0;
+            updateCheckStopped = false;
+            recommendationUpdateError = '';
+        } else {
+            updateCheckStopped = true;
+            renderUpdateStatus();
         }
-        list.replaceChildren(fragment);
+    }
+
+    function scheduleUpdateCheck() {
+        if (!pageActive || updateCheckStopped || updateCheckTimer !== null || hashtagLoadState === 'failed'
+            || (!recommendationUpdating && hashtagLoadState !== 'updating')
+            || window.BokdeongiAuth?.getAuthenticationState() !== 'authenticated') return;
+        if (updateCheckCount >= MAX_UPDATE_CHECKS) {
+            updateCheckStopped = true;
+            renderUpdateStatus();
+            return;
+        }
+        const generation = updateCheckGeneration;
+        const filterKey = hashtagFilterKey(queryState);
+        updateCheckTimer = window.setTimeout(async () => {
+            updateCheckTimer = null;
+            if (generation !== updateCheckGeneration || filterKey !== hashtagFilterKey(queryState) || !pageActive) return;
+            updateCheckCount += 1;
+            if (loadingRequestKey !== null || hashtagLoadState === 'loading') {
+                scheduleUpdateCheck();
+                return;
+            }
+            if (hashtagLoadState === 'updating') {
+                await loadHashtags({ force: true, invalidate: true, preserveCounts: true });
+                if (generation !== updateCheckGeneration || filterKey !== hashtagFilterKey(queryState) || !pageActive) return;
+                if (hashtagLoadState === 'failed') {
+                    stopUpdateChecks();
+                    return;
+                }
+                if (hashtagLoadState === 'ready') {
+                    await loadSelectedTab({ quiet: true, preserveOnError: true, hashtagAlreadyRefreshed: true,
+                        onError: (message) => {
+                            recommendationUpdateError = message;
+                            stopUpdateChecks();
+                        } });
+                }
+            } else if (recommendationUpdating) {
+                await loadSelectedTab({ quiet: true, preserveOnError: true,
+                    onError: (message) => {
+                        recommendationUpdateError = message;
+                        stopUpdateChecks();
+                    } });
+            }
+            if (generation !== updateCheckGeneration || !pageActive) return;
+            if (recommendationUpdating || hashtagLoadState === 'updating') scheduleUpdateCheck();
+            else stopUpdateChecks();
+        }, UPDATE_CHECK_INTERVAL);
+    }
+
+    function renderHashtagMessage(message, options = {}) {
+        if (options.role === 'alert') preserveHashtagCountsDuringLoad = false;
+        hashtagStatusMessage = message;
+        hashtagStatusRole = options.role || 'status';
+        hashtagRetryAvailable = options.retry === true;
+        hashtagSection().hidden = false;
+        renderHashtagOptions();
     }
 
     function renderHashtagOptions() {
         const section = hashtagSection();
         const list = hashtagList();
         section.hidden = false;
-        if (!hashtagOptions.length) {
-            if (hashtagLoadState === 'updating') {
-                renderHashtagMessage('맞춤 혜택을 다시 확인하고 있어요. 집계가 완료되면 숫자를 확인할 수 있어요.', {
-                    retry: true, retryLabel: '다시 확인'
-                });
-            } else {
-                renderHashtagMessage('현재 사용할 수 있는 해시태그가 없어요.');
-            }
-            return;
-        }
-
         const fragment = document.createDocumentFragment();
-        if (hashtagLoadState === 'updating') {
-            const message = document.createElement('p');
-            message.className = 'recommend-hashtag-message';
-            message.setAttribute('role', 'status');
-            message.textContent = '맞춤 혜택을 다시 확인하고 있어요. 집계가 완료되면 숫자를 확인할 수 있어요.';
-            fragment.append(message);
-            const refresh = document.createElement('button');
-            refresh.type = 'button';
-            refresh.className = 'bk-btn bk-btn--secondary bk-btn--sm';
-            refresh.textContent = '다시 확인';
-            refresh.addEventListener('click', () => loadHashtags({ force: true }));
-            fragment.append(refresh);
+        if (!hashtagOptions.length && hashtagLoadState === 'ready') {
+            const empty = document.createElement('p');
+            empty.className = 'recommend-hashtag-message';
+            empty.textContent = '현재 사용할 수 있는 해시태그가 없어요.';
+            fragment.append(empty);
         }
         hashtagOptions.forEach((tag) => {
             const button = document.createElement('button');
             const selected = queryState.hashtag === tag.name;
-            const showCount = hashtagLoadState === 'ready' && tag.totalCount > 0;
+            const showCount = (hashtagLoadState === 'ready' || hashtagLoadState === 'updating'
+                || (hashtagLoadState === 'loading' && preserveHashtagCountsDuringLoad)) && tag.totalCount > 0;
             button.type = 'button';
             button.className = 'recommend-hashtag-chip';
             button.setAttribute('aria-pressed', String(selected));
@@ -414,6 +462,7 @@
             fragment.append(button);
         });
         list.replaceChildren(fragment);
+        renderUpdateStatus();
     }
 
     function selectHashtag(name) {
@@ -440,6 +489,8 @@
             && (hashtagLoadState === 'loading' || (hashtagLoadState === 'ready' && !options.force))) return;
 
         const requestId = ++latestHashtagRequestId;
+        preserveHashtagCountsDuringLoad = options.preserveCounts === true
+            && hashtagRequestKey === requestedKey && hashtagLoadState === 'updating';
         hashtagRequestKey = requestedKey;
         hashtagLoadState = 'loading';
         renderHashtagMessage('해시태그를 불러오는 중이에요.');
@@ -453,7 +504,11 @@
             if (requestId !== latestHashtagRequestId
                 || requestedKey !== hashtagFilterKey(queryState)
                 || window.BokdeongiAuth.getAuthenticationState() !== 'authenticated') return;
-            if (response.status === 401) return;
+            if (response.status === 401) {
+                hashtagLoadState = 'failed';
+                renderHashtagMessage('해시태그 조회 인증을 확인하지 못했어요. 다시 시도해 주세요.', { role: 'alert', retry: true });
+                return;
+            }
             if (!response.ok) {
                 hashtagLoadState = 'failed';
                 renderHashtagMessage(hashtagErrorMessage(response.status), { role: 'alert', retry: true });
@@ -475,9 +530,20 @@
                 renderHashtagMessage('해시태그 목록 응답을 확인하지 못했어요. 다시 시도해 주세요.', { role: 'alert', retry: true });
                 return;
             }
+            if (payload.updating && hashtagLoadState === 'ready' && !recommendationUpdating && updateCheckStopped) {
+                stopUpdateChecks(true);
+            }
             hashtagOptions = tags;
             hashtagLoadState = payload.updating ? 'updating' : 'ready';
+            preserveHashtagCountsDuringLoad = false;
+            hashtagStatusMessage = '';
+            hashtagRetryAvailable = false;
             renderHashtagOptions();
+            if (!recommendationUpdating && hashtagLoadState === 'ready' && updateCheckTimer !== null) {
+                stopUpdateChecks();
+            } else {
+                scheduleUpdateCheck();
+            }
         } catch (error) {
             if (requestId !== latestHashtagRequestId || requestedKey !== hashtagFilterKey(queryState)
                 || (error && error.type === 'unauthenticated')) return;
@@ -1155,8 +1221,11 @@
     }
 
     function refreshRecommendationsManually(button, message) {
+        if (button.disabled) return;
         const currentKey = requestKey(queryState);
         if (loadingRequestKey === currentKey) return;
+
+        stopUpdateChecks(true);
 
         button.disabled = true;
         button.textContent = '결과를 확인하는 중...';
@@ -1167,14 +1236,46 @@
             preserveOnError: true,
             refreshHashtags: true,
             onError(errorMessage) {
-                message.setAttribute('role', 'alert');
-                message.textContent = errorMessage;
+                recommendationUpdateError = errorMessage;
+                renderUpdateStatus();
             }
         }).finally(() => {
             if (!button.isConnected) return;
             button.disabled = false;
-            button.textContent = '결과 새로고침';
+            button.textContent = '다시 확인';
         });
+    }
+
+    function renderUpdateStatus() {
+        const updating = $('[data-recommend-update-status]');
+        updating.replaceChildren();
+        const hashtagUpdating = hashtagLoadState === 'updating' || preserveHashtagCountsDuringLoad;
+        const rejudging = recommendationUpdating || hashtagUpdating;
+        const hasHashtagNotice = hashtagStatusMessage && !hashtagUpdating;
+        const needsRetry = updateCheckStopped && rejudging;
+        updating.hidden = !rejudging && !hasHashtagNotice && !recommendationUpdateError;
+        if (updating.hidden) return;
+
+        const message = document.createElement('p');
+        message.className = 'recommend-update-status__message';
+        message.setAttribute('role', recommendationUpdateError || hasHashtagNotice && hashtagStatusRole === 'alert' ? 'alert' : 'status');
+        message.textContent = needsRetry
+            ? '최신 혜택 정보를 아직 확인하지 못했어요.'
+            : recommendationUpdating
+                ? '맞춤 혜택을 업데이트하고 있어요. 일부 결과는 이전 조건을 기준으로 표시될 수 있어요.'
+                : hashtagUpdating ? '해시태그 건수를 업데이트하고 있어요.' : '';
+        if (hashtagUpdating) message.textContent += ' 표시된 해시태그 건수는 잠정적인 집계예요.';
+        if (hasHashtagNotice) message.textContent += (message.textContent ? ' ' : '') + hashtagStatusMessage;
+        if (recommendationUpdateError) message.textContent += ' ' + recommendationUpdateError;
+        updating.append(message);
+        if (needsRetry || hashtagRetryAvailable || recommendationUpdateError) {
+            const refresh = document.createElement('button');
+            refresh.type = 'button';
+            refresh.className = 'bk-btn bk-btn--secondary bk-btn--sm';
+            refresh.textContent = '다시 확인';
+            refresh.addEventListener('click', () => refreshRecommendationsManually(refresh, message));
+            updating.append(refresh);
+        }
     }
 
     function renderRecommendations(payload, tabKey, responseInfo) {
@@ -1185,21 +1286,7 @@
         queryState.page = responseInfo.page;
         pageRecoveryScope = null;
 
-        const updating = $('[data-recommend-update-status]');
-        updating.replaceChildren();
-        updating.hidden = payload.updating !== true;
-        if (payload.updating === true) {
-            const message = document.createElement('p');
-            message.className = 'recommend-update-status__message';
-            message.setAttribute('role', 'status');
-            message.textContent = '맞춤 혜택을 다시 확인하고 있어요. 일부 결과는 이전 조건을 기준으로 표시될 수 있습니다.';
-            const refresh = document.createElement('button');
-            refresh.type = 'button';
-            refresh.className = 'bk-btn bk-btn--secondary bk-btn--sm';
-            refresh.textContent = '결과 새로고침';
-            refresh.addEventListener('click', () => refreshRecommendationsManually(refresh, message));
-            updating.append(message, refresh);
-        }
+        renderUpdateStatus();
         const fragment = document.createDocumentFragment();
         if (!payload.items.length) {
             fragment.append(createState(TABS[tabKey].empty));
@@ -1294,14 +1381,20 @@
                 return;
             }
             const wasUpdating = recommendationUpdating;
-            recommendationUpdating = payload.updating;
-            renderRecommendations(payload, requestedTab, responseInfo);
-            if (payload.updating && hashtagLoadState === 'ready') {
-                hashtagLoadState = 'updating';
-                renderHashtagOptions();
+            if (payload.updating && !wasUpdating && hashtagLoadState !== 'updating' && updateCheckStopped) {
+                stopUpdateChecks(true);
             }
-            if (options.refreshHashtags || (!payload.updating && (wasUpdating || hashtagLoadState === 'updating'))) {
-                loadHashtags({ force: true, invalidate: true });
+            recommendationUpdating = payload.updating;
+            recommendationUpdateError = '';
+            renderRecommendations(payload, requestedTab, responseInfo);
+            if (options.refreshHashtags || (!payload.updating && (wasUpdating || hashtagLoadState === 'updating')
+                && !(options.hashtagAlreadyRefreshed && hashtagLoadState === 'ready'))) {
+                await loadHashtags({ force: true, invalidate: true });
+            }
+            if (!recommendationUpdating && hashtagLoadState === 'ready' && updateCheckTimer !== null) {
+                stopUpdateChecks();
+            } else {
+                scheduleUpdateCheck();
             }
         } catch (error) {
             if (requestId !== latestRequestId || requestedKey !== requestKey(queryState)) return;
@@ -1323,6 +1416,7 @@
 
     function setupFilters() {
         filterSelect('region').addEventListener('change', (event) => {
+            stopUpdateChecks(true);
             regionFilterTouched = true;
             queryState.region = event.target.value;
             queryState.page = 0;
@@ -1331,6 +1425,7 @@
             loadSelectedTab();
         });
         filterSelect('category').addEventListener('change', (event) => {
+            stopUpdateChecks(true);
             queryState.field = event.target.value;
             queryState.page = 0;
             pageRecoveryScope = null;
@@ -1412,7 +1507,12 @@
         setupFilters();
         setupTabs();
         window.addEventListener('bokdeongi:auth-state-change', handleAuthenticationState);
+        window.addEventListener('pagehide', () => {
+            pageActive = false;
+            stopUpdateChecks(true);
+        });
         window.addEventListener('pageshow', (event) => {
+            pageActive = true;
             if (!event.persisted || window.BokdeongiAuth?.getAuthenticationState() !== 'authenticated') return;
             latestRequestId += 1;
             loadingRequestKey = null;
