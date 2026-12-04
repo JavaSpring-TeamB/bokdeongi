@@ -101,6 +101,8 @@ let consentState = {
     DOC_RECORD: null
 };
 let sensitiveEditState = { codes: null };
+let sensitiveLoadState = 'idle';
+let sensitiveLoadRequestId = 0;
 
 function showToast(message) {
     const toast = $('#toast');
@@ -231,13 +233,100 @@ function applyConsentResponse(payload) {
         }];
     }));
 
-    // 서버는 민감 코드 목록을 반환하지 않는다. 이전 브라우저 값으로 복원하지 않는다.
+    // 동의 상태 갱신 시 기존 민감정보 조회 상태를 초기화한다.
     sensitiveEditState.codes = null;
+    sensitiveLoadState = 'idle';
+    sensitiveLoadRequestId += 1;
     return true;
 }
 
 function hasVerifiedSensitiveConsent() {
     return consentLoadState === 'loaded' && consentState.SENSITIVE && consentState.SENSITIVE.agreed === true;
+}
+
+async function loadSensitiveProfile() {
+    const requestId = ++sensitiveLoadRequestId;
+    const sessionId = profileSessionId;
+    const auth = window.BokdeongiAuth;
+
+    const isCurrentRequest = () =>
+        requestId === sensitiveLoadRequestId &&
+        sessionId === profileSessionId &&
+        currentSection === 'profile' &&
+        profileMode === 'edit';
+
+    sensitiveEditState.codes = null;
+    sensitiveLoadState = 'checking';
+
+    if (isCurrentRequest()) renderSection();
+
+    if (!auth || auth.getAuthenticationState() !== 'authenticated') {
+        sensitiveLoadState = 'error';
+        if (isCurrentRequest()) renderSection();
+        return false;
+    }
+
+    try {
+        const response = await auth.authenticatedFetch(
+            '/api/me/profile/sensitive'
+        );
+
+        if (!isCurrentRequest()) return false;
+
+        if (response.status === 401) {
+            sensitiveLoadState = 'error';
+            auth.clearAuthentication();
+            return false;
+        }
+
+        if (!response.ok) {
+            throw new Error('민감정보 조회 실패');
+        }
+
+        const payload = await response.json();
+
+        if (!isCurrentRequest()) return false;
+
+        if (
+            !payload ||
+            typeof payload.sensitiveAgreed !== 'boolean' ||
+            (
+                payload.sensitiveCodes !== null &&
+                !Array.isArray(payload.sensitiveCodes)
+            )
+        ) {
+            throw new Error('민감정보 응답 형식 오류');
+        }
+
+        if (
+            payload.sensitiveAgreed &&
+            !hasVerifiedSensitiveConsent()
+        ) {
+            throw new Error('민감정보 동의 상태 불일치');
+        }
+
+        sensitiveEditState.codes =
+            payload.sensitiveAgreed &&
+            Array.isArray(payload.sensitiveCodes)
+                ? [...payload.sensitiveCodes]
+                : null;
+
+        sensitiveLoadState = payload.sensitiveAgreed
+            ? 'loaded'
+            : 'denied';
+
+        renderSection();
+        return true;
+
+    } catch {
+        if (!isCurrentRequest()) return false;
+
+        sensitiveEditState.codes = null;
+        sensitiveLoadState = 'error';
+
+        renderSection();
+        return false;
+    }
 }
 
 async function loadConsentStatus({ render = true } = {}) {
@@ -307,6 +396,8 @@ function resetMyPageUserData(profileState) {
     myPageData.profile = { basics: [], settings: [] };
     profileEditorState = emptyProfileEditorState();
     sensitiveEditState = { codes: null };
+    sensitiveLoadState = 'idle';
+    sensitiveLoadRequestId += 1;
     consentState = Object.fromEntries(CONSENT_TYPES.map((type) => [type, null]));
     consentLoadState = profileState === 'unauthenticated' ? 'error' : 'checking';
     consentLoadErrorStatus = profileState === 'unauthenticated' ? 401 : null;
@@ -452,7 +543,7 @@ function renderProfileEditor() {
     const childVisible = profileEditorState.childrenCount && profileEditorState.childrenCount !== '0';
     const exactChildrenVisible = profileEditorState.childrenCount === '4+';
     const sensitiveCodes = sensitiveEditState.codes;
-    const sensitiveEnabled = hasVerifiedSensitiveConsent();
+    const sensitiveEnabled = hasVerifiedSensitiveConsent() && sensitiveLoadState === 'loaded';
     const sensitiveOptions = SENSITIVE_OPTIONS.map(([code, label, description]) => '<label><input type="checkbox" name="sensitiveCodes" value="' + code + '"' + (sensitiveCodes && sensitiveCodes.includes(code) ? ' checked' : '') + (sensitiveEnabled ? '' : ' disabled') + '><span><strong>' + label + '</strong><small>' + description + '</small></span></label>').join('') + '<label class="my-page__sensitive-none"><input type="checkbox" name="sensitiveCodes" value="NONE" data-none' + (Array.isArray(sensitiveCodes) && sensitiveCodes.length === 0 ? ' checked' : '') + (sensitiveEnabled ? '' : ' disabled') + '><span><strong>해당 없음</strong><small>관련 항목이 없음을 명시합니다.</small></span></label>';
     const statusGroupFields = STATUS_GROUPS.map(([group, title, items]) => '<fieldset class="my-page__multi-choice" data-exclusive-group="' + group + '"><legend>' + title + '</legend><div>' + checks(group, [...items, ['NONE', '해당 없음', true]], profileEditorState.statusCodes) + '</div></fieldset>').join('');
     const sensitiveMessage = consentLoadState === 'checking'
@@ -460,7 +551,7 @@ function renderProfileEditor() {
         : consentLoadState === 'error'
             ? '민감정보 동의 상태를 확인하지 못했어요. 동의 상태를 확인하기 전에는 입력할 수 없어요.'
             : sensitiveEnabled
-                ? '서버에서 동의 상태를 확인했어요. 저장된 민감 코드 목록은 보안상 다시 표시하지 않아요.'
+                ? '서버에서 동의 상태를 확인했어요. 저장된 민감정보를 확인하고 수정할 수 있어요.'
                 : '동의하지 않은 상태예요. 정식 동의 문서가 연결된 뒤 동의 관리에서 동의하면 입력할 수 있어요.';
     const sensitiveContent = '<p class="my-page__sensitive-intro">민감정보는 관련 복지 혜택을 더 정확하게 안내하기 위해 사용됩니다. 입력은 선택 사항이며, 동의 여부와 입력 내용은 변경할 수 있습니다.</p><div class="my-page__sensitive-consent"><span><strong>민감정보 수집·이용 동의</strong> <small>(선택)</small></span><button class="my-page__sensitive-view" type="button" data-open-consent-management>동의 관리</button></div><p class="my-page__sensitive-notice" data-sensitive-reason>' + sensitiveMessage + '</p><p class="my-page__form-help">선택한 항목은 아래 저장 버튼을 누르면 기존 민감정보 전체를 대체합니다. 아무 항목도 선택하지 않으면 기존 저장값을 유지합니다.</p><div class="my-page__sensitive-options" data-exclusive-group="sensitiveCodes"' + (sensitiveEnabled ? '' : ' hidden') + '>' + sensitiveOptions + '</div>';
     return '<header class="my-page__content-header"><div><h2>프로필 수정</h2><p class="my-page__content-intro">변경한 정보는 서버에 저장되며, 저장 후 최신 프로필을 다시 불러옵니다.</p></div><span class="my-page__status">' + (profileCompleted ? '프로필 등록 완료' : '프로필 입력 중') + '</span></header>' +
@@ -1213,8 +1304,32 @@ async function changeConsent(type, agreed) {
 }
 
 function sensitiveProfileRequest(form) {
-    const selectedCodes = selectedProfileValues(form, 'sensitiveCodes');
+    if (
+        sensitiveLoadState !== 'loaded' ||
+        !hasVerifiedSensitiveConsent()
+    ) {
+        return null;
+    }
+
+    const selectedCodes = selectedProfileValues(
+        form, 'sensitiveCodes'
+    );
+
     if (!selectedCodes.length) return null;
+
+    const nextCodes = selectedCodes.includes('NONE')
+        ? []
+        : selectedCodes;
+
+    const normalize = (codes) =>
+        Array.isArray(codes) ? [...codes].sort() : null;
+
+    if (
+        JSON.stringify(normalize(sensitiveEditState.codes)) ===
+        JSON.stringify(normalize(nextCodes))
+    ) {
+        return null;
+    }
     if (!hasVerifiedSensitiveConsent()) throw new Error('민감정보 동의 상태를 확인한 뒤 저장해 주세요.');
     const docVersion = currentConsentDocumentVersion('SENSITIVE');
     const sensitiveConsent = consentState.SENSITIVE;
@@ -1585,7 +1700,7 @@ async function saveProfile(form) {
         profileLoadErrorStatus = null;
         profileMode = 'view';
         renderSection();
-        showToast(sensitiveRequest ? '프로필과 민감정보를 서버에 저장했어요. 저장된 민감정보 항목은 다시 표시하지 않아요.' : '프로필을 서버에 저장했어요.');
+        showToast(sensitiveRequest ? '프로필과 민감정보를 서버에 저장했어요.' : '프로필을 서버에 저장했어요.');
     } catch (failure) {
         if (sessionId !== profileSessionId) return;
         if (failure?.step === 4 && failure.status === 409) await loadConsentStatus({ render: false });
@@ -1764,7 +1879,31 @@ function setupInteractions() {
             }
             return;
         }
-        if (event.target.closest('[data-profile-edit]')) { Object.assign(profileAccordion, { basic: true, household: false, income: false, additional: false, sensitive: false }); sensitiveEditState = { codes: null }; profileMode = 'edit'; renderSection(); if (regionLoadState !== 'ready') void ensureMyPageRegions(); return; }
+
+        if (event.target.closest('[data-profile-edit]')) {
+            Object.assign(profileAccordion, {
+                basic: true,
+                household: false,
+                income: false,
+                additional: false,
+                sensitive: false
+            });
+
+            sensitiveEditState = { codes: null };
+            sensitiveLoadState = 'checking';
+
+            profileMode = 'edit';
+            renderSection();
+
+            void loadSensitiveProfile();
+
+            if (regionLoadState !== 'ready') {
+                void ensureMyPageRegions();
+            }
+
+            return;
+        }
+
         if (event.target.closest('[data-profile-cancel]')) { profileMode = 'view'; renderSection(); return; }
         if (event.target.closest('[data-password-change-cancel]')) { passwordChangeSubmitting = false; profileMode = 'view'; renderSection(); return; }
         const accountAction = event.target.closest('[data-account-action]');
