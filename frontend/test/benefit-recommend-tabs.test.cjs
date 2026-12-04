@@ -16,6 +16,7 @@ class Element {
     this.textContent = '';
     this.hidden = false;
     this.disabled = false;
+    this.isConnected = true;
     this.classList = { toggle() {} };
     this.selectedValue = '';
   }
@@ -58,6 +59,8 @@ function harness({ profile = { sidoName: '부산광역시' }, tags = [], reply, 
   const requests = [];
   const domListeners = new Map();
   const windowListeners = new Map();
+  const timers = new Map();
+  let nextTimerId = 0;
   let authenticationState = 'authenticated';
   const tabs = ['eligible', 'conditional', 'near-miss'].map((key) => {
     const element = new Element('button');
@@ -105,7 +108,9 @@ function harness({ profile = { sidoName: '부산광역시' }, tags = [], reply, 
     }
   };
   const window = {
-    BokdeongiAuth: auth, setTimeout,
+    BokdeongiAuth: auth,
+    setTimeout(callback, delay) { const id = ++nextTimerId; timers.set(id, { callback, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
     addEventListener(name, listener) { windowListeners.set(name, listener); }
   };
   const instrumented = source.replace(/\}\)\(\);\s*$/, `
@@ -117,6 +122,14 @@ function harness({ profile = { sidoName: '부산광역시' }, tags = [], reply, 
   vm.runInContext(instrumented, context);
   return {
     elements, requests, hooks: context.__hooks,
+    timers,
+    async tick() {
+      const next = timers.entries().next().value;
+      if (!next) return;
+      timers.delete(next[0]);
+      await next[1].callback();
+      await settle();
+    },
     select: (key) => elements.get(`[data-filter="${key}"]`),
     recommended: () => requests.filter((request) => request.url.startsWith('/api/benefits/recommended?')),
     hashtags: () => requests.filter((request) => request.url.startsWith('/api/benefits/recommended/hashtags')),
@@ -125,7 +138,8 @@ function harness({ profile = { sidoName: '부산광역시' }, tags = [], reply, 
       authenticationState = status;
       windowListeners.get('bokdeongi:auth-state-change')({ detail: { status, accountChanged } });
     },
-    pageShow(persisted = true) { windowListeners.get('pageshow')({ persisted }); }
+    pageShow(persisted = true) { windowListeners.get('pageshow')({ persisted }); },
+    pageHide() { windowListeners.get('pagehide')(); }
   };
 }
 
@@ -396,7 +410,7 @@ test('duplicate requests are skipped and an older filter response cannot overwri
   assert.equal(page.hashtags().length, 2);
 });
 
-test('updating hides provisional numbers and manual refresh loads finalized counts', async () => {
+test('updating shows provisional counts and automatically loads finalized counts', async () => {
   let updating = true;
   const page = harness({
     hashtagReply: () => ok({ updating, tags: [{ name: '주거', eligibleCount: 29, conditionalCount: 2, totalCount: 31 }] }),
@@ -405,13 +419,285 @@ test('updating hides provisional numbers and manual refresh loads finalized coun
   });
   page.enter();
   await settle();
-  assert.equal(chips(page)[0].textContent, '#주거');
-  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /다시 확인/);
+  assert.equal(chips(page)[0].textContent, '#주거 31');
+  const status = page.elements.get('[data-recommend-update-status]');
+  assert.equal(status.hidden, false);
+  assert.match(status.children[0].textContent, /잠정적인 집계예요/);
+  assert.equal(status.children.length, 1);
+  assert.equal(page.elements.get('[data-hashtag-list]').children.length, 1);
   updating = false;
-  page.elements.get('[data-recommend-update-status]').children[1].dispatch('click');
+  await page.tick();
   await settle();
   assert.equal(chips(page)[0].textContent, '#주거 31');
   assert.equal(page.hashtags().length, 2);
+  assert.equal(page.recommended().length, 2);
+  assert.equal(status.hidden, true);
+});
+
+test('manual refresh reports network failure and allows another attempt', async () => {
+  let failRefresh = false;
+  let updating = true;
+  const page = harness({
+    tags: [{ name: '주거', eligibleCount: 1, conditionalCount: 0, totalCount: 1 }],
+    reply: (url) => failRefresh
+      ? Promise.reject(new Error('network'))
+      : ok({ ...payload(params(url).get('tab'), { ELIGIBLE: 1, CONDITIONAL: 0, NEAR_MISS: 0 }), updating })
+  });
+  page.enter();
+  await settle();
+  const status = page.elements.get('[data-recommend-update-status]');
+  for (let i = 0; i < 10; i++) await page.tick();
+  const button = status.children[1];
+  failRefresh = true;
+  button.dispatch('click');
+  button.dispatch('click');
+  await settle();
+  assert.equal(page.recommended().length, 12);
+  assert.match(status.children[0].textContent, /네트워크 상태를 확인하고 다시 시도해 주세요/);
+  assert.equal(status.children[1].textContent, '다시 확인');
+  assert.equal(status.hidden, false);
+  failRefresh = false;
+  updating = false;
+  status.children[1].dispatch('click');
+  await settle();
+  assert.equal(status.hidden, true);
+});
+
+test('hashtag updating alone keeps chips and uses the shared status area', async () => {
+  const page = harness({
+    hashtagReply: () => ok({ updating: true, tags: [
+      { name: '주거', eligibleCount: 2, conditionalCount: 0, totalCount: 2 }
+    ] }),
+    reply: (url) => ok(payload(params(url).get('tab'), { ELIGIBLE: 2, CONDITIONAL: 0, NEAR_MISS: 0 }))
+  });
+  page.enter();
+  await settle();
+  const status = page.elements.get('[data-recommend-update-status]');
+  assert.equal(status.hidden, false);
+  assert.match(status.children[0].textContent, /잠정적인 집계예요/);
+  assert.equal(status.children.length, 1);
+  assert.deepEqual(chips(page).map((chip) => chip.textContent), ['#주거 2']);
+  assert.equal(page.elements.get('[data-hashtag-list]').children.length, 1);
+});
+
+test('a later recommendation updating response preserves finalized hashtag counts', async () => {
+  let resolveRecommendation;
+  const page = harness({
+    tags: [{ name: '주거', eligibleCount: 3, conditionalCount: 3, totalCount: 6 }],
+    reply: () => new Promise((resolve) => { resolveRecommendation = resolve; })
+  });
+  page.enter();
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  resolveRecommendation(ok({ ...payload('ELIGIBLE', { ELIGIBLE: 3, CONDITIONAL: 3, NEAR_MISS: 0 }), updating: true }));
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  const notice = page.elements.get('[data-recommend-update-status]').children[0].textContent;
+  assert.match(notice, /맞춤 혜택을 업데이트하고 있어요/);
+  assert.doesNotMatch(notice, /해시태그 건수/);
+});
+
+test('a later finalized hashtag response shows counts while recommendations update', async () => {
+  let resolveHashtags;
+  const page = harness({
+    hashtagReply: () => new Promise((resolve) => { resolveHashtags = resolve; }),
+    reply: (url) => ok({ ...payload(params(url).get('tab'), { ELIGIBLE: 3, CONDITIONAL: 3, NEAR_MISS: 0 }), updating: true })
+  });
+  page.enter();
+  await settle();
+  resolveHashtags(ok({ updating: false, tags: [
+    { name: '주거', eligibleCount: 3, conditionalCount: 3, totalCount: 6 }
+  ] }));
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  assert.doesNotMatch(page.elements.get('[data-recommend-update-status]').children[0].textContent,
+    /해시태그 건수/);
+});
+
+test('ready counts do not start automatic checks', async () => {
+  const page = harness({ tags: [{ name: '주거', eligibleCount: 3, conditionalCount: 3, totalCount: 6 }] });
+  page.enter();
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  assert.equal(page.timers.size, 0);
+  assert.equal(page.elements.get('[data-recommend-update-status]').hidden, true);
+});
+
+test('an updating zero-count hashtag remains clickable without a number', async () => {
+  const page = harness({ hashtagReply: () => ok({ updating: true, tags: [
+    { name: '주거', eligibleCount: 0, conditionalCount: 0, totalCount: 0 }
+  ] }) });
+  page.enter();
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거');
+  chips(page)[0].dispatch('click');
+  await settle();
+  assert.equal(params(page.recommended().at(-1).url).get('hashtag'), '주거');
+});
+
+test('automatic checks show finalized counts and refresh the current list once', async () => {
+  let updating = true;
+  const page = harness({
+    hashtagReply: () => ok({ updating, tags: [{ name: '주거', eligibleCount: 3, conditionalCount: 3, totalCount: 6 }] }),
+    reply: (url) => ok({ ...payload(params(url).get('tab'), { ELIGIBLE: 3, CONDITIONAL: 3, NEAR_MISS: 0 }), updating })
+  });
+  page.enter();
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  assert.equal([...page.timers.values()][0].delay, 3000);
+  updating = false;
+  await page.tick();
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  assert.equal(page.hashtags().length, 2);
+  assert.equal(page.recommended().length, 2);
+  assert.equal(page.timers.size, 0);
+  assert.equal(page.elements.get('[data-recommend-update-status]').hidden, true);
+});
+
+test('a finalized recommendation still waits for finalized hashtag counts', async () => {
+  let hashtagUpdating = true;
+  const page = harness({
+    hashtagReply: () => ok({ updating: hashtagUpdating, tags: [{ name: '주거', eligibleCount: 2, conditionalCount: 0, totalCount: 2 }] }),
+    reply: (url) => ok(payload(params(url).get('tab'), { ELIGIBLE: 2, CONDITIONAL: 0, NEAR_MISS: 0 }))
+  });
+  page.enter();
+  await settle();
+  await page.tick();
+  assert.equal(chips(page)[0].textContent, '#주거 2');
+  assert.equal(page.recommended().length, 1);
+  hashtagUpdating = false;
+  await page.tick();
+  assert.equal(chips(page)[0].textContent, '#주거 2');
+  assert.equal(page.recommended().length, 2);
+});
+
+test('automatic checks stop after ten attempts and leave manual refresh available', async () => {
+  const page = harness({
+    hashtagReply: () => ok({ updating: true, tags: [{ name: '주거', eligibleCount: 1, conditionalCount: 0, totalCount: 1 }] })
+  });
+  page.enter();
+  await settle();
+  const initialRequests = page.hashtags().length;
+  for (let i = 0; i < 10; i++) await page.tick();
+  assert.equal(page.hashtags().length, initialRequests + 10);
+  assert.equal(page.timers.size, 0);
+  assert.equal(chips(page)[0].textContent, '#주거 1');
+  assert.match(page.elements.get('[data-recommend-update-status]').children[0].textContent,
+    /최신 혜택 정보를 아직 확인하지 못했어요/);
+  assert.equal(page.elements.get('[data-recommend-update-status]').children[1].textContent, '다시 확인');
+});
+
+test('a failed automatic check stops and does not turn failure into zero counts', async () => {
+  let calls = 0;
+  const page = harness({
+    hashtagReply: () => ++calls === 1
+      ? ok({ updating: true, tags: [{ name: '주거', eligibleCount: 1, conditionalCount: 0, totalCount: 1 }] })
+      : { ok: false, status: 503 },
+    reply: (url) => ok({ ...payload(params(url).get('tab'), { ELIGIBLE: 1, CONDITIONAL: 0, NEAR_MISS: 0 }), updating: true })
+  });
+  page.enter();
+  await settle();
+  const initialRequests = page.hashtags().length;
+  await page.tick();
+  assert.equal(page.timers.size, 0);
+  assert.equal(page.hashtags().length, initialRequests + 1);
+  assert.equal(chips(page)[0].textContent, '#주거');
+  assert.match(page.elements.get('[data-recommend-update-status]').children[0].textContent, /불러오지 못했어요/);
+});
+
+test('recommendation-only updating checks the recommendation without duplicate hashtag requests', async () => {
+  let updating = true;
+  const page = harness({
+    tags: [{ name: '주거', eligibleCount: 3, conditionalCount: 3, totalCount: 6 }],
+    reply: (url) => ok({ ...payload(params(url).get('tab'), { ELIGIBLE: 3, CONDITIONAL: 3, NEAR_MISS: 0 }), updating })
+  });
+  page.enter();
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  await page.tick();
+  assert.equal(page.hashtags().length, 1);
+  assert.equal(page.recommended().length, 2);
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  updating = false;
+  await page.tick();
+  assert.equal(page.hashtags().length, 2);
+  assert.equal(chips(page)[0].textContent, '#주거 6');
+  assert.equal(page.timers.size, 0);
+});
+
+test('filter changes, logout and page exit cancel prior checks', async () => {
+  const page = harness({ hashtagReply: () => ok({ updating: true, tags: [
+    { name: '주거', eligibleCount: 1, conditionalCount: 0, totalCount: 1 }
+  ] }) });
+  page.enter();
+  await settle();
+  assert.equal(page.timers.size, 1);
+  page.select('category').value = '주거';
+  page.select('category').dispatch('change');
+  await settle();
+  assert.equal(page.timers.size, 1);
+  assert.equal(params(page.hashtags().at(-1).url).get('field'), '주거');
+  page.authEvent('unauthenticated');
+  assert.equal(page.timers.size, 0);
+  page.authEvent('authenticated', true);
+  await settle();
+  assert.equal(page.timers.size, 1);
+  page.pageHide();
+  assert.equal(page.timers.size, 0);
+});
+
+test('manual refresh cancels the scheduled check and keeps current filters', async () => {
+  let updating = true;
+  const page = harness({
+    hashtagReply: () => ok({ updating, tags: [{ name: '주거', eligibleCount: 2, conditionalCount: 1, totalCount: 3 }] }),
+    reply: (url) => ok({ ...payload(params(url).get('tab'), { ELIGIBLE: 2, CONDITIONAL: 1, NEAR_MISS: 0 }), updating })
+  });
+  page.enter();
+  await settle();
+  page.hooks.activateTab('conditional');
+  await settle();
+  page.select('sort').value = 'amount';
+  page.select('sort').dispatch('change');
+  await settle();
+  for (let i = 0; i < 10; i++) await page.tick();
+  updating = false;
+  page.elements.get('[data-recommend-update-status]').children[1].dispatch('click');
+  await settle();
+  assert.equal(page.timers.size, 0);
+  assert.equal(chips(page)[0].textContent, '#주거 3');
+  assert.equal(params(page.recommended().at(-1).url).get('tab'), 'CONDITIONAL');
+  assert.equal(params(page.recommended().at(-1).url).get('sort'), 'AMOUNT');
+});
+
+test('an old automatic response cannot replace a newer filter response', async () => {
+  let resolveOld;
+  let oldStarted = false;
+  const page = harness({
+    hashtagReply: (url) => {
+      if (params(url).get('region') === '부산광역시' && !oldStarted) {
+        oldStarted = true;
+        return ok({ updating: true, tags: [{ name: '주거', eligibleCount: 1, conditionalCount: 0, totalCount: 1 }] });
+      }
+      if (params(url).get('region') === '부산광역시') return new Promise((resolve) => { resolveOld = resolve; });
+      return ok({ updating: false, tags: [{ name: '서울', eligibleCount: 2, conditionalCount: 0, totalCount: 2 }] });
+    },
+    reply: (url) => ok({ ...payload(params(url).get('tab'),
+      { ELIGIBLE: 1, CONDITIONAL: 0, NEAR_MISS: 0 }),
+      updating: params(url).get('region') === '부산광역시' })
+  });
+  page.enter();
+  await settle();
+  const check = page.tick();
+  await settle();
+  assert.equal(chips(page)[0].textContent, '#주거 1');
+  page.select('region').append(Object.assign(new Element('option'), { value: '서울특별시' }));
+  page.select('region').value = '서울특별시';
+  page.select('region').dispatch('change');
+  await settle();
+  resolveOld(ok({ updating: false, tags: [{ name: '옛 지역', eligibleCount: 99, conditionalCount: 0, totalCount: 99 }] }));
+  await check;
+  assert.deepEqual(chips(page).map((chip) => chip.textContent), ['#서울 2']);
+  assert.equal(page.timers.size, 0);
 });
 
 test('loading, failure, malformed data and empty tags are distinct from a known zero', async () => {
@@ -419,18 +705,21 @@ test('loading, failure, malformed data and empty tags are distinct from a known 
   let outcome = () => new Promise((resolve) => { resolveFirst = resolve; });
   const page = harness({ hashtagReply: () => outcome() });
   const first = page.hooks.loadHashtags();
-  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /불러오는 중/);
+  const status = page.elements.get('[data-recommend-update-status]');
+  assert.match(status.children[0].textContent, /불러오는 중/);
+  assert.equal(page.elements.get('[data-hashtag-list]').children.length, 0);
   resolveFirst({ ok: false, status: 503 });
   await first;
-  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /불러오지 못했어요/);
+  assert.match(status.children[0].textContent, /불러오지 못했어요/);
   assert.equal(chips(page).length, 0);
   outcome = () => ok({ updating: false, tags: [
     { name: '주거', eligibleCount: 1, conditionalCount: 1, totalCount: 99 }
   ] });
   await page.hooks.loadHashtags({ force: true });
-  assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /응답을 확인하지 못했어요/);
+  assert.match(status.children[0].textContent, /응답을 확인하지 못했어요/);
   outcome = () => ok({ updating: false, tags: [] });
   await page.hooks.loadHashtags({ force: true });
+  assert.equal(status.hidden, true);
   assert.match(page.elements.get('[data-hashtag-list]').children[0].textContent, /사용할 수 있는 해시태그가 없어요/);
 });
 
