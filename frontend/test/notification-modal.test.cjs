@@ -4,6 +4,8 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'notification-modal.js'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'notification.css'), 'utf8');
 const shownKey = 'bokdeongi-notification-modal-shown';
 
 class Node {
@@ -192,12 +194,30 @@ test('sequential dialogs remain exclusive and deferred popup cancels on logout o
   }
 });
 
-test('view button opens header without marking read and authentication loss closes popup', () => {
+test('one full-width primary confirmation button uses the existing close action', () => {
+  const actions = html.match(/<div class="notification-modal__actions">([\s\S]*?)<\/div>/)?.[1];
+  assert.ok(actions);
+  assert.equal((actions.match(/<button\b/g) || []).length, 1);
+  assert.match(actions, /class="bk-btn bk-btn--primary bk-btn--md"[^>]*data-notification-modal-close>확인<\/button>/);
+  assert.doesNotMatch(actions, /data-notification-modal-view|혜택 확인하기|나중에 확인하기/);
+  assert.match(css, /\.notification-modal__actions\s*\{[^}]*width:\s*100%;[^}]*grid-template-columns:\s*1fr;/);
+  assert.match(css, /\.notification-modal__actions button\s*\{[^}]*min-width:\s*0;/);
+
   const h = harness(); h.succeed(popup(1, 0), [notification('NEW_ELIGIBLE')]);
-  h.dialog.emit('click', { target: { closest: (selector) => selector === '[data-notification-modal-view]' } });
+  h.dialog.emit('click', { target: { closest: (selector) => selector === '[data-notification-modal-close]' } });
   assert.equal(h.dialog.open, false);
-  assert.equal(h.openCalls, 1);
+  assert.equal(h.openCalls, 0);
   assert.equal(h.state.unreadCount, 1);
+  assert.equal(h.opener.focused, true);
+  assert.equal(h.api.tryShow(), false);
   h.auth('error');
   assert.equal(h.api.tryShow(), false);
+});
+
+test('the unchanged top-right X button still closes the dialog', () => {
+  assert.match(html, /class="notification-modal__close"[^>]*data-notification-modal-close[^>]*aria-label="안내 팝업 닫기"/);
+  const h = harness(); h.succeed(popup(1, 0));
+  h.dialog.emit('click', { target: { closest: (selector) => selector === '[data-notification-modal-close]' } });
+  assert.equal(h.dialog.open, false);
+  assert.equal(h.openCalls, 0);
 });

@@ -86,10 +86,6 @@
     rememberShown();
     return true;
   }
-  function viewBenefits() {
-    close();
-    if (!window.BokdeongiNotificationUI?.openPanel()) lastOpener?.focus();
-  }
   function localPreview(mode = 'both') {
     const mock = window.BokdeongiNotificationMock;
     if (!mock?.allowed()) return false;
@@ -100,8 +96,7 @@
     return true;
   }
   dialog.addEventListener('click', (event) => {
-    if (event.target.closest('[data-notification-modal-view]')) viewBenefits();
-    else if (event.target.closest('[data-notification-modal-close]')) close();
+    if (event.target.closest('[data-notification-modal-close]')) close();
   });
   dialog.addEventListener('close', () => { lastOpener?.focus(); lastOpener = null; });
   window.addEventListener('bokdeongi:auth-state-change', (event) => {

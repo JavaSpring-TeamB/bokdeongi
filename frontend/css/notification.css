@@ -57,7 +57,7 @@
 .notification-modal__example { display: flex; grid-column: 1 / -1; justify-content: space-between; gap: var(--space-sm); margin: 0; color: var(--color-text); overflow-wrap: anywhere; }
 .notification-modal__example span { min-width: 0; }
 .notification-modal__day { flex: 0 0 auto; color: var(--color-primary-text); }
-.notification-modal__actions { display: grid; width: 100%; grid-template-columns: 1fr 1fr; gap: var(--space-sm); }
+.notification-modal__actions { display: grid; width: 100%; grid-template-columns: 1fr; gap: var(--space-sm); }
 .notification-modal__actions button { min-width: 0; white-space: normal; }
 .notification-modal__footer { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
-@media (max-width: 520px) { .notification-modal__content { padding: var(--space-lg) var(--space-md); } .notification-modal__actions { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .notification-modal__content { padding: var(--space-lg) var(--space-md); } }
