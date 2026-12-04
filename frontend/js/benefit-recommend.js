@@ -1143,9 +1143,13 @@
 
         const info = document.createElement('dl');
         info.className = 'recommend-card__conditional-meta';
+        const periodInfo = infoItem('신청 기간', item.period && item.period.text, '기간 정보 없음');
+        if (text(item.period && item.period.text) === '공고 확인 필요') {
+            periodInfo.className = 'recommend-card__period-needs-notice';
+        }
         info.append(
             infoItem('지원 금액', item.amount && item.amount.text, '금액 정보 없음'),
-            infoItem('신청 기간', item.period && item.period.text, '기간 정보 없음')
+            periodInfo
         );
 
         const notice = document.createElement('div');

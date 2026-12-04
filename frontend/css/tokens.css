@@ -12,6 +12,7 @@
   --color-surface: #f8faf9;
   --color-success: #176b45;
   --color-warning: #b7791f;
+  --color-warning-strong: #946410;
   --color-warning-light: #fdf3d8;
   --color-danger: #c24141;
   --color-info: #2563a6;
@@ -76,6 +77,7 @@
   --color-mint-light: #272f2b;
   --color-primary-light: #234a36;
   --color-warning: #ecca75;
+  --color-warning-strong: var(--color-warning);
   --color-warning-light: #57451f;
   --color-success: #65c995;
   --color-info: #9bcfff;
