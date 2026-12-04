@@ -41,7 +41,7 @@ class NotificationServiceTest {
 
     private static CandidateRow row(long id, LocalDate applyEnd, LocalDateTime firstEligibleAt,
                                     LocalDateTime seenAt, String appStatus) {
-        return new CandidateRow(id, "혜택" + id, applyEnd, firstEligibleAt, seenAt, appStatus);
+        return new CandidateRow(id, "혜택" + id, applyEnd, firstEligibleAt, seenAt, appStatus, null);
     }
 
     /**

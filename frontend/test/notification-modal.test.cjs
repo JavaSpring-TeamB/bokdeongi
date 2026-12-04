@@ -4,6 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'notification-modal.js'), 'utf8');
+const dataSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'notification-data.js'), 'utf8');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'notification.css'), 'utf8');
 const shownKey = 'bokdeongi-notification-modal-shown';
@@ -39,20 +40,23 @@ function harness({ storage = new Map(), provider = true, otherDialogs = [], init
     return { '#notification-modal': dialog, '#notification-modal-title': title,
       '#notification-modal-description': description, '#notification-modal-summary': summary }[selector] || null;
   }, querySelectorAll(selector) { return selector === 'dialog[open]' ? [dialog, ...otherDialogs].filter((node) => node.open) : []; } };
-  const window = { BokdeongiNotifications: { store }, BokdeongiNotificationUI: { openPanel() { openCalls++; return true; } },
-    addEventListener(name, fn) { events.set(name, fn); } };
+  const window = { BokdeongiNotificationUI: { openPanel() { openCalls++; return true; } },
+    addEventListener(name, fn) { events.set(name, [...(events.get(name) ?? []), fn]); } };
   const sessionStorage = { getItem: (key) => storage.get(key) ?? null,
     setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) };
-  vm.runInNewContext(source, { window, document, sessionStorage, Number, Object, Map, queueMicrotask });
+  const context = vm.createContext({ window, document, sessionStorage, Number, Object, Map, queueMicrotask });
+  vm.runInContext(dataSource, context);
+  window.BokdeongiNotifications = { ...window.BokdeongiNotifications, store };
+  vm.runInContext(source, context);
   return { api: window.BokdeongiNotificationModal, dialog, title, description, summary, state, storage, opener, otherDialogs,
     succeed(counts, nextItems = items) { Object.assign(state, { popup: counts, items: nextItems, unreadCount: nextItems.length,
       initialized: true, loading: false, error: null }); subscriber(); },
     fail() { Object.assign(state, { initialized: true, loading: false, error: new Error('offline') }); subscriber(); },
     auth(status, accountChanged = false, preserveNotificationHistory = false) {
       if (status === 'unauthenticated' || status === 'error' || accountChanged) Object.assign(state, { initialized: false, popup: null, items: [] });
-      events.get('bokdeongi:auth-state-change')({ detail: { status, accountChanged, preserveNotificationHistory } });
+      events.get('bokdeongi:auth-state-change').forEach((fn) => fn({ detail: { status, accountChanged, preserveNotificationHistory } }));
     },
-    pagehide() { events.get('pagehide')(); },
+    pagehide() { events.get('pagehide').forEach((fn) => fn()); },
     get openCalls() { return openCalls; }, get loadCalls() { return loadCalls; } };
 }
 
@@ -69,7 +73,7 @@ test('server counts alone show new, closing soon, and mixed benefits', () => {
     assert.equal(h.title.textContent, heading);
     assert.equal(h.summary.walk().find((node) => node.textContent === '<b>혜택</b>').textContent, '<b>혜택</b>');
     assert.equal(h.loadCalls, 0);
-    assert.equal(h.storage.get(shownKey), 'shown');
+    assert.ok(h.storage.has(shownKey));
   }
 });
 
@@ -119,6 +123,34 @@ test('closing does not read notifications; reload, revisit and token refresh do 
   assert.equal(first.dialog.open, false);
 });
 
+test('a new item in the same session opens again even when a shown item remains and counts stay the same', () => {
+  const storage = new Map();
+  const pregnancy = notification('NEW_ELIGIBLE', 'pregnancy');
+  const family = notification('NEW_ELIGIBLE', 'family');
+  const disability = notification('NEW_ELIGIBLE', 'disability');
+  const h = harness({ storage });
+  h.succeed(popup(2, 0), [pregnancy, family]);
+  h.api.close();
+  h.succeed(popup(2, 0), [disability, family]);
+  assert.equal(h.dialog.openCount, 2);
+  h.api.close();
+  h.succeed(popup(2, 0), [family, disability]);
+  assert.equal(h.dialog.open, false);
+  const reload = harness({ storage });
+  reload.succeed(popup(2, 0), [family, disability]);
+  assert.equal(reload.dialog.open, false);
+});
+
+test('an unread arrival while a popup is open is shown after the current popup closes', async () => {
+  const h = harness();
+  h.succeed(popup(1, 0), [notification('NEW_ELIGIBLE', 'first')]);
+  h.succeed(popup(1, 0), [notification('NEW_ELIGIBLE', 'second')]);
+  assert.equal(h.dialog.openCount, 1);
+  h.api.close();
+  await Promise.resolve();
+  assert.equal(h.dialog.openCount, 2);
+});
+
 test('logout clears history and data; a new login uses the new server counts', () => {
   const h = harness(); h.succeed(popup(1, 0));
   h.auth('unauthenticated');
@@ -140,7 +172,7 @@ test('a login attempt closes the popup while preserving history until success', 
   const h = harness(); h.succeed(popup(1, 0));
   h.auth('unauthenticated', false, true);
   assert.equal(h.dialog.open, false);
-  assert.equal(h.storage.get(shownKey), 'shown');
+  assert.ok(h.storage.has(shownKey));
   h.auth('authenticated'); h.succeed(popup(1, 0));
   assert.equal(h.dialog.open, false);
   h.auth('authenticated', true); h.succeed(popup(1, 0));
@@ -157,7 +189,7 @@ test('another dialog defers display without recording history, then resumes afte
   assert.equal(other.handlers.get('close').size, 1);
   other.close(); await Promise.resolve();
   assert.equal(h.dialog.open, true);
-  assert.equal(h.storage.get(shownKey), 'shown');
+  assert.ok(h.storage.has(shownKey));
   other.emit('close'); await Promise.resolve();
   assert.equal(h.dialog.openCount, 1);
 });

@@ -70,7 +70,7 @@ class EligibilityCheckServiceTest {
         return new ResultRow(1L, result, null, false, null, "[]",
                 "[{\"group\":0,\"field\":\"AGE\",\"outcome\":\"" + ("INELIGIBLE".equals(result) ? "FAIL" : "PASS")
                         + "\",\"sourceQuote\":\"만 19세 이상\"}]",
-                1, null, null, true);
+                1, null, null, null, true);
     }
 
     @Test

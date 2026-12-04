@@ -13,6 +13,21 @@
   let accountName = null;
   let headerMessage = null;
   let profileNameRequestId = 0;
+  const notificationAccountKey = 'bokdeongi-notification-account';
+  let notificationAccount = readNotificationAccount() ?? null;
+
+  function readNotificationAccount() {
+    try { return sessionStorage.getItem(notificationAccountKey); } catch { return undefined; }
+  }
+
+  function accessTokenSubject() {
+    try {
+      const payload = accessToken?.split('.')[1];
+      if (!payload) return null;
+      const { sub } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+      return typeof sub === 'string' && sub ? sub : null;
+    } catch { return null; }
+  }
 
   function getApiBaseUrl(configuredValue) {
     if (typeof configuredValue !== 'string' || !configuredValue.trim()) return null;
@@ -36,6 +51,17 @@
   function setAuthenticationState(status, accountChanged = false, preserveNotificationHistory = false) {
     if (!AUTH_STATES.has(status)) return;
     const keepNotificationHistory = preserveNotificationHistory || status === 'error';
+    if (status === 'authenticated') {
+      const subject = accessTokenSubject();
+      if (subject !== null) {
+        accountChanged ||= notificationAccount !== null && notificationAccount !== subject;
+        notificationAccount = subject;
+        try { sessionStorage.setItem(notificationAccountKey, subject); } catch { /* Storage is unavailable. */ }
+      }
+    } else if (status === 'unauthenticated' && !keepNotificationHistory) {
+      notificationAccount = null;
+      try { sessionStorage.removeItem(notificationAccountKey); } catch { /* Storage is unavailable. */ }
+    }
     authenticationState = status;
     if (status === 'authenticated') verifiedSession = true;
     else if (status === 'unauthenticated') verifiedSession = false;
@@ -451,6 +477,14 @@
     renderHeaderAuthentication();
     refreshAuthentication();
   }
+
+  window.addEventListener?.('pageshow', (event) => {
+    const storedAccount = readNotificationAccount();
+    if (event.persisted && storedAccount !== undefined && storedAccount !== notificationAccount) {
+      event.stopImmediatePropagation();
+      window.location.reload();
+    }
+  });
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initializeHeaderAuthentication, { once: true });

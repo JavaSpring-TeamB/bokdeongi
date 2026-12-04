@@ -10,25 +10,44 @@ const homeSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'home.js'), 
 const shownKey = 'bokdeongi-notification-modal-shown';
 const validToken = { accessToken: 'test-access-token', tokenType: 'Bearer', expiresIn: 1800 };
 
-function authHarness() {
+function authHarness({ token = validToken, account = null } = {}) {
   const storage = new Map([[shownKey, 'shown'], ['unrelated', 'keep']]);
+  const accountKey = 'bokdeongi-notification-account';
+  if (account !== null) storage.set(accountKey, account);
   const events = [];
+  const handlers = new Map();
+  let reloads = 0;
   const window = { BOKDEONGI_AUTH_API_BASE_URL: 'https://api.example.test',
-    dispatchEvent(event) { events.push(event.detail); }, location: { assign() {} } };
+    addEventListener(type, listener) { handlers.set(type, listener); },
+    dispatchEvent(event) { events.push(event.detail); }, location: { assign() {}, reload() { reloads++; } } };
   const document = { body: null, readyState: 'loading', addEventListener() {} };
   const sessionStorage = { getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
     removeItem: (key) => storage.delete(key) };
   const fetch = async (url) => {
     if (url.endsWith('/api/auth/csrf')) return { ok: true, json: async () => ({ headerName: 'X-CSRF', token: 'test-csrf' }) };
-    if (url.endsWith('/api/auth/refresh')) return { ok: true, json: async () => validToken };
+    if (url.endsWith('/api/auth/refresh')) return { ok: true, json: async () => token };
     if (url.endsWith('/api/me/profile')) return { ok: true, json: async () => ({ name: '테스트' }) };
     if (url.endsWith('/api/auth/logout')) return { status: 204 };
     throw new Error(`Unexpected URL: ${url}`);
   };
   class CustomEvent { constructor(name, options) { this.name = name; this.detail = options.detail; } }
-  vm.runInNewContext(authSource, { window, document, sessionStorage, fetch, URL, Headers, CustomEvent, Date, Promise });
-  return { auth: window.BokdeongiAuth, storage, events };
+  vm.runInNewContext(authSource, { window, document, sessionStorage, fetch, URL, Headers, CustomEvent, Date, Promise, atob });
+  return { auth: window.BokdeongiAuth, storage, events, accountKey,
+    restore() { handlers.get('pageshow')({ persisted: true, stopImmediatePropagation() {} }); return reloads; } };
 }
+
+test('account switches on cookie restoration clear history and stale back-navigation reloads', async () => {
+  const token = { ...validToken, accessToken: `header.${Buffer.from('{"sub":"2"}').toString('base64url')}.signature` };
+  const h = authHarness({ token, account: '1' });
+  await h.auth.refreshAuthentication();
+  assert.equal(h.storage.get(h.accountKey), '2');
+  assert.equal(h.storage.has(shownKey), false);
+  assert.equal(h.events.at(-1).accountChanged, true);
+  assert.equal(h.restore(), 0);
+  h.storage.set(h.accountKey, '3');
+  assert.equal(h.restore(), 1);
+});
 
 test('email login success clears only popup history; restoration and token refresh preserve it', async () => {
   const h = authHarness();

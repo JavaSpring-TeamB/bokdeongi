@@ -61,6 +61,16 @@ test('inserts one bell after theme and keeps private data hidden for guests', ()
   assert.equal(h.button.hidden, true);
   assert.equal(h.calls.load, 0);
 });
+test('restoring a cached page refreshes the bell once for an authenticated user', () => {
+  const h = harness();
+  h.fire('pageshow', { persisted: false });
+  assert.equal(h.calls.load, 0);
+  h.fire('pageshow', { persisted: true });
+  assert.equal(h.calls.load, 1);
+  const guest = harness({ status: 'unauthenticated' });
+  guest.fire('pageshow', { persisted: true });
+  assert.equal(guest.calls.load, 0);
+});
 test('badge, filtering, escape, and read actions use store state', async () => {
   const h = harness({ items: [item('mock-001'), item('mock-002')], unreadCount: 2 });
   assert.equal(h.button.children[1].textContent, '2');

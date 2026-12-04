@@ -1,6 +1,52 @@
 /* Internal notification contract. API paths and DTO mapping remain unassigned. */
 (() => {
   const TYPES = new Set(['NEW_ELIGIBLE', 'CLOSING_SOON']);
+  const shownKey = 'bokdeongi-notification-modal-shown';
+  let memoryHistory = {};
+  let useMemoryHistory = false;
+  const popupItemKey = (item) => JSON.stringify([item.id,
+    item.type === 'NEW_ELIGIBLE' ? item.receivedAt : item.applyEnd]);
+  const popupGroups = (state) => [...TYPES].map((type) => ({
+    type,
+    count: state.popup?.[type === 'NEW_ELIGIBLE' ? 'newEligibleCount' : 'closingSoonCount'],
+    items: state.items.filter((item) => item.type === type && !item.read)
+  }));
+  function readPopupHistory() {
+    if (useMemoryHistory) return memoryHistory;
+    try {
+      const stored = sessionStorage.getItem(shownKey);
+      const history = stored && stored !== 'shown' ? JSON.parse(stored) : null;
+      return Object.fromEntries([...TYPES].filter((type) => Array.isArray(history?.[type]?.keys)
+        && Number.isSafeInteger(history[type].count)).map((type) => [type, history[type]]));
+    } catch { return memoryHistory; }
+  }
+  function writePopupHistory(history) {
+    memoryHistory = history;
+    try {
+      sessionStorage.setItem(shownKey, JSON.stringify(history));
+      useMemoryHistory = false;
+    } catch { useMemoryHistory = true; }
+  }
+  function clearPopupHistory() {
+    memoryHistory = {};
+    try { sessionStorage.removeItem(shownKey); useMemoryHistory = false; } catch { useMemoryHistory = true; }
+  }
+  function reconcilePopupHistory(state) {
+    const history = readPopupHistory();
+    let changed = false;
+    for (const { type, count, items } of popupGroups(state)) {
+      const shown = history[type];
+      // A capped or still-updating list cannot confirm that an unread item disappeared.
+      if (!shown || state.hasMore || items.length !== count) continue;
+      const keys = new Set(items.map(popupItemKey));
+      const remaining = shown.keys.filter((key) => keys.has(key));
+      const shownCount = Math.min(shown.count, count);
+      if (remaining.length === shown.keys.length && shown.count === shownCount) continue;
+      history[type] = { keys: remaining, count: shownCount };
+      changed = true;
+    }
+    if (changed) writePopupHistory(history);
+  }
   const dateOnly = (value) => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value)
     && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
   const isoInstant = (value) => {
@@ -44,12 +90,17 @@
     let generation = 0;
     let authStatus = 'checking';
     let loadPromise = null;
+    let eligibilityRefresh = null;
+    let profileCheckTimer = null;
+    let profileCheckRunning = false;
+    let profileCheckVersion = 0;
+    let profileChecksRemaining = 0;
     const pendingReads = new Set();
     const listeners = new Set();
     const snapshot = () => Object.freeze({ ...state, items: Object.freeze([...state.items]) });
     const emit = () => { const current = snapshot(); listeners.forEach((listener) => listener(current)); };
     const update = (changes) => { state = { ...state, ...changes }; emit(); };
-    const reset = () => { generation += 1; loadPromise = null; pendingReads.clear();
+    const reset = () => { generation += 1; loadPromise = null; eligibilityRefresh = null; pendingReads.clear();
       update({ items: [], unreadCount: 0, popup: null, loading: false, error: null,
         cursor: null, nextCursor: null, hasMore: false, initialized: false }); };
     const requireProvider = () => {
@@ -58,7 +109,7 @@
         throw new Error('Notification provider is not configured');
       return provider;
     };
-    async function load({ cursor = null, limit = 20 } = {}) {
+    async function load({ cursor = null, limit = 20, currentEligibility = null } = {}) {
       if (authStatus !== 'authenticated') return snapshot();
       if (loadPromise) return loadPromise;
       const currentGeneration = generation;
@@ -74,12 +125,14 @@
           const items = page.items.map(normalizeNotification).filter(Boolean);
           const unique = new Map((cursor === null ? [] : state.items).map((item) => [item.id, item]));
           items.forEach((item) => unique.set(item.id, item));
-          update({ items: [...unique.values()], unreadCount: count,
+          const changes = { items: [...unique.values()], unreadCount: count,
             popup: page.popup && Number.isInteger(page.popup.newEligibleCount) && page.popup.newEligibleCount >= 0
               && Number.isInteger(page.popup.closingSoonCount) && page.popup.closingSoonCount >= 0 ? page.popup : null,
             loading: false, error: null,
             cursor, nextCursor: typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null,
-            hasMore: Boolean(page.hasMore), initialized: true });
+            hasMore: Boolean(page.hasMore), initialized: true };
+          if (currentEligibility?.()) reconcilePopupHistory(changes);
+          update(changes);
         } catch (error) {
           if (currentGeneration === generation) update({ loading: false, error, popup: null, initialized: true });
         }
@@ -87,6 +140,55 @@
       })();
       loadPromise = promise;
       try { return await promise; } finally { if (loadPromise === promise) loadPromise = null; }
+    }
+    function refreshAfterEligibility(isCurrent = () => true) {
+      if (eligibilityRefresh) return eligibilityRefresh;
+      const currentGeneration = generation;
+      const refresh = Promise.resolve(loadPromise).then(() => {
+        if (currentGeneration === generation && isCurrent()) {
+          return load({ currentEligibility: isCurrent });
+        }
+      }).finally(() => {
+        if (eligibilityRefresh === refresh) eligibilityRefresh = null;
+      });
+      eligibilityRefresh = refresh;
+      return refresh;
+    }
+    function stopProfileCheck() {
+      if (profileCheckTimer !== null) window.clearTimeout(profileCheckTimer);
+      profileCheckTimer = null;
+      profileCheckVersion += 1;
+      profileChecksRemaining = 0;
+    }
+    async function checkProfileEligibility() {
+      if (profileCheckRunning || authStatus !== 'authenticated' || !profileChecksRemaining) return;
+      const version = profileCheckVersion;
+      const isCurrent = () => version === profileCheckVersion;
+      profileCheckRunning = true;
+      profileChecksRemaining -= 1;
+      try {
+        if (!await provider.isEligibilityUpdating() && isCurrent()) {
+          profileChecksRemaining = 0;
+          await refreshAfterEligibility(isCurrent);
+        }
+      } catch {
+        if (isCurrent()) profileChecksRemaining = 0;
+      } finally {
+        profileCheckRunning = false;
+        if (profileChecksRemaining && authStatus === 'authenticated') {
+          profileCheckTimer = window.setTimeout(() => {
+            profileCheckTimer = null;
+            void checkProfileEligibility();
+          }, 3000);
+        }
+      }
+    }
+    function refreshAfterProfileSave() {
+      if (!['authenticated', 'checking'].includes(authStatus)
+        || typeof provider?.isEligibilityUpdating !== 'function') return;
+      stopProfileCheck();
+      profileChecksRemaining = 11; // One immediate check, then at most 30 seconds of polling.
+      void checkProfileEligibility();
     }
     async function markRead(id) {
       const key = idValue(id);
@@ -129,16 +231,27 @@
       finally { pendingReads.delete('*'); }
     }
     function setAuthStatus(status, accountChanged = false) {
-      if (status === 'unauthenticated' || status === 'error' || accountChanged) { authStatus = status; reset(); }
-      else if (status === 'authenticated' || status === 'checking') authStatus = status;
+      if (status === 'unauthenticated' || status === 'error' || accountChanged) {
+        authStatus = status; stopProfileCheck(); reset();
+      } else if (status === 'authenticated' || status === 'checking') {
+        authStatus = status;
+        if (status === 'authenticated' && profileCheckTimer === null) void checkProfileEligibility();
+      }
     }
     return Object.freeze({ getState: snapshot, hasProvider: () => provider !== null,
       subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      setProvider(next) { reset(); provider = next; }, setAuthStatus, reset, load, markRead, markAllRead });
+      setProvider(next) { stopProfileCheck(); reset(); provider = next; }, setAuthStatus, reset, load, markRead, markAllRead,
+      refreshAfterEligibility, refreshAfterProfileSave, stopProfileCheck });
   }
 
   const store = createStore();
-  window.addEventListener('bokdeongi:auth-state-change', (event) => store.setAuthStatus(event.detail?.status, event.detail?.accountChanged));
+  window.addEventListener('bokdeongi:auth-state-change', (event) => {
+    const { status, accountChanged, preserveNotificationHistory } = event.detail ?? {};
+    if ((status === 'unauthenticated' || accountChanged) && !preserveNotificationHistory) clearPopupHistory();
+    store.setAuthStatus(status, accountChanged);
+  });
+  window.addEventListener('pagehide', store.stopProfileCheck);
   if (window.BokdeongiAuth) store.setAuthStatus(window.BokdeongiAuth.getAuthenticationState());
-  window.BokdeongiNotifications = Object.freeze({ normalizeNotification, createStore, store });
+  window.BokdeongiNotifications = Object.freeze({ normalizeNotification, createStore, store,
+    popupGroups, popupItemKey, readPopupHistory, writePopupHistory });
 })();

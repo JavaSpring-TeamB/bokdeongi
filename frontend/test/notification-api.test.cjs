@@ -46,6 +46,13 @@ test('uses one GET for list, count and popup, preserving server order and read f
   assert.equal(state.items[2].read, true);
   assert.equal(state.items[2].readAt, null);
 });
+
+test('preserves the server offset and microseconds for popup identity', async () => {
+  const occurredAt = '2026-12-01T09:00:00.114895+09:00';
+  const h = harness([item(7, 'NEW_ELIGIBLE', false, occurredAt)]);
+  await h.store.load();
+  assert.equal(h.store.getState().items[0].receivedAt, occurredAt);
+});
 test('individual read sends benefitIds, all read has no body, then both refresh from server', async () => {
   const h = harness([item(7), item(9, 'CLOSING_SOON')]);
   await h.store.load();

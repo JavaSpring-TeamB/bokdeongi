@@ -198,6 +198,10 @@ public class User {
     @Column(name = "profile_completed_at")
     private LocalDateTime profileCompletedAt;
 
+    // 최초 등록 판정과 이후 프로필 변경을 구분하는 기준 버전
+    @Column(name = "profile_completed_version")
+    private Integer profileCompletedVersion;
+
     /**
      * JPA에서 사용하는 기본 생성자.
      * 외부에서 직접 호출하지 못하도록 protected로 제한한다.
@@ -549,6 +553,7 @@ public class User {
         if (this.profileCompletedAt == null) {
             this.profileCompletedAt = LocalDateTime.now();
             this.profileVersion++;
+            this.profileCompletedVersion = this.profileVersion;
         }
     }
 

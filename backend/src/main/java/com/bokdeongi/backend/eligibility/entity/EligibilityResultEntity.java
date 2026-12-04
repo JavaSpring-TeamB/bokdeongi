@@ -63,6 +63,10 @@ public class EligibilityResultEntity {
     @Column(name = "first_eligible_at")
     private LocalDateTime firstEligibleAt;
 
+    /** 최초 해당 판정이 등록 완료 이후인지. 기존 미분류 판정은 null. */
+    @Column(name = "new_eligible_notification")
+    private Boolean newEligibleNotification;
+
     @Column(name = "seen_at")
     private LocalDateTime seenAt;
 

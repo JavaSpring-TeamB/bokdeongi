@@ -59,6 +59,7 @@
     button.setAttribute('aria-expanded', 'true');
     positionPanel();
     panel.querySelector('.notification-panel__close').focus();
+    if (store.hasProvider() && !store.getState().initialized) void store.load();
   }
   function status(title, description, retry = false) {
     const block = element('div', 'notification-state');
@@ -164,7 +165,9 @@
     if (!authenticated) { closePanel(); filter = 'all'; busy = false; activeId = null; }
     render();
     if (authenticated !== wasAuthenticated) window.dispatchEvent(new Event('resize'));
-    if (authenticated && store.hasProvider() && !store.getState().initialized) void store.load();
+    // Home loads the snapshot after its existing eligibility status check.
+    if (authenticated && store.hasProvider() && !store.getState().initialized
+      && (!document.querySelector('#notification-modal') || window.BokdeongiNotificationMock?.allowed())) void store.load();
   }
   function init() {
     if (initialized) return;
@@ -223,6 +226,11 @@
   });
   document.addEventListener('keydown', (event) => { if (open && event.key === 'Escape') { event.preventDefault(); closePanel(true); } });
   window.addEventListener('bokdeongi:auth-state-change', (event) => { if (initialized) authChanged(event.detail?.status); });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted && authenticated && store.hasProvider() && !document.querySelector('#notification-modal')) {
+      void store.load();
+    }
+  });
   window.addEventListener('resize', positionPanel);
   window.addEventListener('scroll', positionPanel, true);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });

@@ -21,7 +21,7 @@ function createHooks() {
     setTimeout() {}
   });
 
-  vm.runInContext(`${source}\nglobalThis.__profileApiHooks = { applyProfileResponse, buildProfileDraft, changedProfileSteps, profileStepRequests, sensitiveProfileRequest, saveProfile, renderProfileEditor, uniqueProfileCodes, putProfileStep, formatIncomeAmount, renderProfile, renderProfileView, loadProfile, resetMyPageUserData, handleMyPageAuthenticationChange, myPageData, window, get profileEditorState() { return profileEditorState; }, get profileResponse() { return profileResponse; }, get profileLoadState() { return profileLoadState; }, setCurrentSection(value) { currentSection = value; }, setSensitiveConsent(agreed = true) { consentLoadState = 'loaded'; consentState.SENSITIVE = { agreed, consentId: 12, docVersion: 'v1' }; }, stubUi(toasts) { renderSection = () => {}; showToast = (message) => toasts.push(message); } };`, context);
+  vm.runInContext(`${source}\nglobalThis.__profileApiHooks = { applyProfileResponse, buildProfileDraft, changedProfileSteps, profileStepRequests, sensitiveProfileRequest, saveProfile, renderProfileEditor, uniqueProfileCodes, putProfileStep, formatIncomeAmount, renderProfile, renderProfileView, loadProfile, resetMyPageUserData, handleMyPageAuthenticationChange, myPageData, window, get profileEditorState() { return profileEditorState; }, get profileResponse() { return profileResponse; }, get profileLoadState() { return profileLoadState; }, setCurrentSection(value) { currentSection = value; }, openSensitiveEditor() { currentSection = "profile"; profileMode = "edit"; return loadSensitiveProfile(); }, setSensitiveConsent(agreed = true) { consentLoadState = 'loaded'; consentState.SENSITIVE = { agreed, consentId: 12, docVersion: 'v1' }; }, stubUi(toasts) { renderSection = () => {}; showToast = (message) => toasts.push(message); } };`, context);
   return context.__profileApiHooks;
 }
 
@@ -471,6 +471,8 @@ test('saves changed annual income, reloads server-calculated percentage, and res
   const { form } = renderedForm(hooks);
   form.elements.incomeAmount.value = '60,000,000';
   const calls = [];
+  const refreshes = [];
+  hooks.window.BokdeongiNotifications = { store: { refreshAfterProfileSave() { refreshes.push([...calls]); } } };
   hooks.window.BokdeongiAuth = {
     getAuthenticationState: () => 'authenticated',
     getCsrfToken: async () => ({ headerName: 'X-XSRF-TOKEN', token: 'test' }),
@@ -488,6 +490,7 @@ test('saves changed annual income, reloads server-calculated percentage, and res
 
   await hooks.saveProfile(form);
   assert.deepEqual(calls, ['/api/me/profile/step2', '/api/me/profile']);
+  assert.deepEqual(refreshes, [calls]);
   assert.equal(hooks.profileEditorState.incomeAmount, '60,000,000');
   assert.equal(hooks.profileEditorState.medianIncomePct, '150');
   assert.match(renderedForm(hooks).markup, /name="incomeAmount"[^>]*value="60,000,000"/);
@@ -632,13 +635,19 @@ test('general save skips Step 4 without a sensitive selection and sends explicit
   hooks.window.BokdeongiAuth = {
     getAuthenticationState: () => 'authenticated',
     getCsrfToken: async () => ({ headerName: 'X-XSRF-TOKEN', token: 'test' }),
-    authenticatedFetch: async (url, options) => { calls.push({ url, body: options?.body && JSON.parse(options.body) }); return apiResponse(200, original); }
+    authenticatedFetch: async (url, options) => {
+      calls.push({ url, body: options?.body && JSON.parse(options.body) });
+      return apiResponse(200, url === '/api/me/profile/sensitive'
+        ? { sensitiveAgreed: true, sensitiveCodes: null } : original);
+    }
   };
+  assert.equal(await hooks.openSensitiveEditor(), true);
   const untouched = renderedForm(hooks, { gender: 'M' });
   assert.doesNotMatch(untouched.markup, /data-sensitive-codes-save/);
   await hooks.saveProfile(untouched.form);
-  assert.deepEqual(calls.map(({ url }) => url), ['/api/me/profile/step1', '/api/me/profile']);
+  assert.deepEqual(calls.map(({ url }) => url), ['/api/me/profile/sensitive', '/api/me/profile/step1', '/api/me/profile']);
 
+  assert.equal(await hooks.openSensitiveEditor(), true);
   calls.length = 0;
   const selected = renderedForm(hooks);
   choose(selected.inputs, 'sensitiveCodes', 'NONE');
@@ -656,21 +665,23 @@ test('Step 4 failure retains selections, reports earlier saved steps, and refres
   hooks.applyProfileResponse(original);
   hooks.setSensitiveConsent();
   hooks.window.BokdeongiConsentDocuments = { versionFor: () => 'v1' };
-  const { inputs, form, error } = renderedForm(hooks, { gender: 'M' });
-  choose(inputs, 'sensitiveCodes', 'JA0328');
   const calls = [];
   hooks.window.BokdeongiAuth = {
     getAuthenticationState: () => 'authenticated',
     getCsrfToken: async () => ({ headerName: 'X-XSRF-TOKEN', token: 'test' }),
     authenticatedFetch: async (url) => {
       calls.push(url);
+      if (url === '/api/me/profile/sensitive') return apiResponse(200, { sensitiveAgreed: true, sensitiveCodes: null });
       if (url.endsWith('/step4')) return apiResponse(409, { message: 'consent changed' });
       if (url === '/api/auth/consents') return apiResponse(200, { consents: [{ consentType: 'SENSITIVE', agreed: true, docVersion: 'v2', consentId: 13 }] });
       return apiResponse(200, { ...original, gender: 'M' });
     }
   };
+  assert.equal(await hooks.openSensitiveEditor(), true);
+  const { inputs, form, error } = renderedForm(hooks, { gender: 'M' });
+  choose(inputs, 'sensitiveCodes', 'JA0328');
   await hooks.saveProfile(form);
-  assert.deepEqual(calls, ['/api/me/profile/step1', '/api/me/profile/step4', '/api/auth/consents']);
+  assert.deepEqual(calls, ['/api/me/profile/sensitive', '/api/me/profile/step1', '/api/me/profile/step4', '/api/auth/consents']);
   assert.match(error.textContent, /1단계는 저장되었지만/);
   assert.match(error.textContent, /동의 관리에서 최신 상태/);
   assert.ok(inputs.some((input) => input.name === 'sensitiveCodes' && input.value === 'JA0328' && input.checked));
@@ -684,18 +695,28 @@ test('selected sensitive code saves through the general button, while lack of co
   hooks.applyProfileResponse(original);
   hooks.setSensitiveConsent(false);
   hooks.window.BokdeongiConsentDocuments = { versionFor: () => 'v1' };
-  const blocked = renderedForm(hooks);
-  choose(blocked.inputs, 'sensitiveCodes', 'JA0328');
   const calls = [];
+  let sensitiveAgreed = false;
+  let sensitiveCodes = null;
   hooks.window.BokdeongiAuth = {
     getAuthenticationState: () => 'authenticated',
     getCsrfToken: async () => ({ headerName: 'X-XSRF-TOKEN', token: 'test' }),
-    authenticatedFetch: async (url, options) => { calls.push({ url, body: options?.body && JSON.parse(options.body) }); return apiResponse(200, original); }
+    authenticatedFetch: async (url, options) => {
+      const body = options?.body && JSON.parse(options.body);
+      calls.push({ url, body });
+      if (url === '/api/me/profile/sensitive') return apiResponse(200, { sensitiveAgreed, sensitiveCodes });
+      if (url.endsWith('/step4')) sensitiveCodes = body.sensitiveCodes;
+      return apiResponse(200, original);
+    }
   };
+  assert.equal(await hooks.openSensitiveEditor(), true);
+  assert.deepEqual(calls.map(({ url }) => url), ['/api/me/profile/sensitive']);
+  calls.length = 0;
+  const blocked = renderedForm(hooks);
+  assert.ok(blocked.inputs.filter((input) => input.name === 'sensitiveCodes').every((input) => input.disabled));
+  choose(blocked.inputs, 'sensitiveCodes', 'JA0328');
   await hooks.saveProfile(blocked.form);
   assert.deepEqual(calls, []);
-  assert.match(blocked.error.textContent, /동의 상태/);
-  assert.ok(blocked.inputs.some((input) => input.value === 'JA0328' && input.checked));
 
   blocked.inputs.filter((input) => input.name === 'sensitiveCodes').forEach((input) => { input.checked = false; });
   blocked.form.elements.gender.value = 'M';
@@ -705,13 +726,23 @@ test('selected sensitive code saves through the general button, while lack of co
   calls.length = 0;
 
   hooks.setSensitiveConsent(true);
+  sensitiveAgreed = true;
+  assert.equal(await hooks.openSensitiveEditor(), true);
   const selected = renderedForm(hooks);
   choose(selected.inputs, 'sensitiveCodes', 'JA0328');
   await hooks.saveProfile(selected.form);
-  assert.deepEqual(calls.map(({ url }) => url), ['/api/me/profile/step4', '/api/me/profile']);
-  assert.deepEqual(calls[0].body, { sensitiveAgreed: true, consentDocVersion: 'v1', consentId: 12, sensitiveCodes: ['JA0328'] });
+  assert.deepEqual(calls.map(({ url }) => url), ['/api/me/profile/sensitive', '/api/me/profile/step4', '/api/me/profile']);
+  assert.deepEqual(calls[1].body, { sensitiveAgreed: true, consentDocVersion: 'v1', consentId: 12, sensitiveCodes: ['JA0328'] });
   assert.ok(selected.inputs.filter((input) => input.name === 'sensitiveCodes').every((input) => !input.checked));
-  assert.match(toasts.at(-1), /저장된 민감정보 항목은 다시 표시하지 않아요/);
+  assert.match(toasts.at(-1), /프로필과 민감정보를 서버에 저장했어요/);
+
+  calls.length = 0;
+  assert.equal(await hooks.openSensitiveEditor(), true);
+  const reopened = renderedForm(hooks);
+  assert.ok(reopened.inputs.some((input) => input.name === 'sensitiveCodes' && input.value === 'JA0328'
+    && input.checked && !input.disabled));
+  await hooks.saveProfile(reopened.form);
+  assert.deepEqual(calls.map(({ url }) => url), ['/api/me/profile/sensitive']);
 });
 
 test('Step 4 server failure keeps the selected code and does not announce overall success', async () => {
@@ -722,14 +753,22 @@ test('Step 4 server failure keeps the selected code and does not announce overal
   hooks.applyProfileResponse(original);
   hooks.setSensitiveConsent();
   hooks.window.BokdeongiConsentDocuments = { versionFor: () => 'v1' };
-  const { inputs, form, error } = renderedForm(hooks);
-  choose(inputs, 'sensitiveCodes', 'JA0328');
+  const calls = [];
   hooks.window.BokdeongiAuth = {
     getAuthenticationState: () => 'authenticated',
     getCsrfToken: async () => ({ headerName: 'X-XSRF-TOKEN', token: 'test' }),
-    authenticatedFetch: async () => apiResponse(500, null)
+    authenticatedFetch: async (url) => {
+      calls.push(url);
+      return url === '/api/me/profile/sensitive'
+        ? apiResponse(200, { sensitiveAgreed: true, sensitiveCodes: null })
+        : apiResponse(500, null);
+    }
   };
+  assert.equal(await hooks.openSensitiveEditor(), true);
+  const { inputs, form, error } = renderedForm(hooks);
+  choose(inputs, 'sensitiveCodes', 'JA0328');
   await hooks.saveProfile(form);
+  assert.deepEqual(calls, ['/api/me/profile/sensitive', '/api/me/profile/step4']);
   assert.match(error.textContent, /민감정보를 저장하지 못했어요/);
   assert.ok(inputs.some((input) => input.value === 'JA0328' && input.checked));
   assert.deepEqual(toasts, []);

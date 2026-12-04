@@ -41,7 +41,10 @@ public class EligibilityStore {
         List<ProfileRow> rows = jdbc.query("""
                 SELECT id, birth_date, gender, sido_name, sigungu_name, median_income_pct, household_size,
                        household_type_codes, status_codes, housing_type, has_house, marital_status, children_count,
-                       youngest_child_birth_year, welfare_status, answers, sensitive_enc, profile_version
+                       youngest_child_birth_year, welfare_status, answers, sensitive_enc, profile_version,
+                       profile_completed_at IS NOT NULL
+                           AND (profile_completed_version IS NULL OR profile_version > profile_completed_version)
+                           AS after_profile_completion
                 FROM users WHERE id = ?""", (rs, n) -> {
             byte[] enc = rs.getBytes("sensitive_enc");
             return new ProfileRow(
@@ -50,7 +53,8 @@ public class EligibilityStore {
                     rs.getString("household_type_codes"), rs.getString("status_codes"), rs.getString("housing_type"),
                     bool(rs, "has_house"), rs.getString("marital_status"), integer(rs, "children_count"),
                     integer(rs, "youngest_child_birth_year"), rs.getString("welfare_status"), rs.getString("answers"),
-                    enc == null || enc.length == 0 ? null : decryptSensitive.apply(enc), rs.getInt("profile_version"));
+                    enc == null || enc.length == 0 ? null : decryptSensitive.apply(enc), rs.getInt("profile_version"),
+                    rs.getBoolean("after_profile_completion"));
         }, userId);
         return rows.stream().findFirst();
     }
@@ -131,30 +135,63 @@ public class EligibilityStore {
      * 새 줄을 그사이 다른 판정(신청 도우미 자격 확인·동기화 후 재판정)이 먼저 넣었으면 유일 키 충돌로 전체가 실패하지 않게
      * 그 줄은 건너뛴다(INSERT IGNORE). 거의 같은 시점에 같은 회원·혜택을 판정한 결과다.
      */
-    public void saveResults(long userId, List<ResultRow> rows) {
+    public SaveResult saveResults(long userId, int profileVersion, List<ResultRow> rows) {
+        if (rows.isEmpty()) {
+            return new SaveResult(true, 0, 0, 0, 0);
+        }
+
+        long preparationStarted = System.nanoTime();
         List<Object[]> inserts = new ArrayList<>();
         List<Object[]> updates = new ArrayList<>();
         for (ResultRow r : rows) {
             Object[] common = {r.result(), r.previousResult(), r.nearMiss(), r.nearMissReason(), r.missingFieldsJson(),
-                    r.traceJson(), r.profileVersion(), timestamp(r.firstEligibleAt()), timestamp(r.evaluatedAt())};
+                    r.traceJson(), profileVersion, r.newEligibleNotification(), timestamp(r.firstEligibleAt()),
+                    timestamp(r.evaluatedAt())};
             if (r.exists()) {
                 updates.add(append(common, userId, r.benefitId()));
             } else {
                 inserts.add(append(new Object[] {userId, r.benefitId()}, common));
             }
         }
+        long lockQueryStarted = System.nanoTime();
+        // 준비한 인자는 그대로 두고, 잠금으로 읽은 현재 버전과 일치할 때만 저장한다.
+        List<Integer> versions = jdbc.query("SELECT profile_version FROM users WHERE id = ? FOR UPDATE",
+                (rs, n) -> rs.getInt(1), userId);
+        long lockQueryEnded = System.nanoTime();
+        long preparationNanos = lockQueryStarted - preparationStarted;
+        long lockQueryNanos = lockQueryEnded - lockQueryStarted;
+        if (versions.isEmpty() || versions.getFirst() != profileVersion) {
+            return new SaveResult(false, preparationNanos, lockQueryNanos, 0, 0);
+        }
+
+        long insertNanos = 0;
         if (!inserts.isEmpty()) {
+            long insertStarted = System.nanoTime();
             jdbc.batchUpdate("""
                     INSERT IGNORE INTO eligibility_results (user_id, benefit_id, result, previous_result, near_miss,
-                        near_miss_reason, missing_fields, trace, profile_version, first_eligible_at, evaluated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", inserts);
+                        near_miss_reason, missing_fields, trace, profile_version, new_eligible_notification,
+                        first_eligible_at, evaluated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", inserts);
+            insertNanos = System.nanoTime() - insertStarted;
         }
+        long updateNanos = 0;
         if (!updates.isEmpty()) {
+            long updateStarted = System.nanoTime();
             jdbc.batchUpdate("""
                     UPDATE eligibility_results SET result = ?, previous_result = ?, near_miss = ?, near_miss_reason = ?,
-                        missing_fields = ?, trace = ?, profile_version = ?, first_eligible_at = ?, evaluated_at = ?
+                        missing_fields = ?, trace = ?, profile_version = ?,
+                        new_eligible_notification = CASE WHEN first_eligible_at IS NULL THEN ?
+                                                         ELSE new_eligible_notification END,
+                        first_eligible_at = COALESCE(first_eligible_at, ?), evaluated_at = ?
                     WHERE user_id = ? AND benefit_id = ?""", updates);
+            updateNanos = System.nanoTime() - updateStarted;
         }
+        return new SaveResult(true, preparationNanos, lockQueryNanos, insertNanos, updateNanos);
+    }
+
+    /** 잠금 조회 시간은 DB 대기 외에 JDBC 실행과 결과 수신 시간도 포함한다. */
+    public record SaveResult(boolean saved, long preparationNanos, long lockQueryNanos,
+            long insertNanos, long updateNanos) {
     }
 
     // ---------------------------------------------------------------- 변환

@@ -4,6 +4,7 @@ import com.bokdeongi.backend.common.crypto.FieldEncryptionService;
 import com.bokdeongi.backend.eligibility.EligibilityJudge;
 import com.bokdeongi.backend.eligibility.store.BenefitTarget;
 import com.bokdeongi.backend.eligibility.store.EligibilityStore;
+import com.bokdeongi.backend.eligibility.store.EligibilityStore.SaveResult;
 import com.bokdeongi.backend.eligibility.store.ProfileRow;
 import com.bokdeongi.backend.eligibility.store.ResultRow;
 import java.time.Clock;
@@ -18,6 +19,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 회원 한 명의 혜택 전체를 판정해 eligibility_results에 저장한다 (ELIG-01, PROF-05 재매칭).
@@ -47,7 +50,7 @@ public class EligibilityService {
     }
 
     /**
-     * @return 저장한 결과 수. 회원이 없으면 0
+     * @return 저장한 결과 수. 회원이 없거나 판정 중 프로필 버전이 바뀌었으면 0
      */
     @Transactional
     public int judgeUser(long userId) {
@@ -63,18 +66,36 @@ public class EligibilityService {
         long loaded = System.nanoTime();
         List<ResultRow> rows = batch.judgeAll(profile, benefits, rules, regions, existing, today(), now());
         long judged = System.nanoTime();
-        store.saveResults(userId, rows);
-        long saved = System.nanoTime();
         long updates = rows.stream().filter(ResultRow::exists).count();
-        // 시연·리허설에서 재판정이 얼마나 걸리는지 보려고 남긴다. 회원 번호와 건수·시간만 (개인정보 없음)
-        log.info("재판정 회원 {}: 공고 {}건 → 결과 {}건(새로 {}, 갱신 {}) · 읽기 {}ms, 판정 {}ms, 저장 {}ms, 합계 {}ms",
-                userId, benefits.size(), rows.size(), rows.size() - updates, updates, ms(start, loaded),
-                ms(loaded, judged), ms(judged, saved), ms(start, saved));
-        return rows.size();
+        SaveResult save = store.saveResults(userId, profile.profileVersion(), rows);
+        if (!save.saved()) {
+            return 0;
+        }
+        long saved = System.nanoTime();
+        int benefitCount = benefits.size();
+        int resultCount = rows.size();
+        // JDBC commit() 자체 대신 트랜잭션의 완료 콜백까지 걸린 시간을 측정한다.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_COMMITTED) {
+                    long completed = System.nanoTime();
+                    log.info("재판정 회원 {}: 공고 {}건 → 결과 {}건(새로 {}, 갱신 {}) · 읽기 {}ms, 판정 {}ms, 저장 {}ms"
+                                    + " (인자 준비 {}ms, 잠금 조회 {}ms(대기 포함), INSERT {}ms, UPDATE {}ms)"
+                                    + ", 저장 후 트랜잭션 완료까지 {}ms(커밋 포함 근사), 합계 {}ms",
+                            userId, benefitCount, resultCount, resultCount - updates, updates,
+                            ms(loaded - start), ms(judged - loaded), ms(saved - judged),
+                            ms(save.preparationNanos()), ms(save.lockQueryNanos()),
+                            ms(save.insertNanos()), ms(save.updateNanos()),
+                            ms(completed - saved), ms(completed - start));
+                }
+            }
+        });
+        return resultCount;
     }
 
-    private static long ms(long from, long to) {
-        return (to - from) / 1_000_000;
+    private static long ms(long nanos) {
+        return nanos / 1_000_000;
     }
 
     /**
@@ -92,7 +113,8 @@ public class EligibilityService {
         List<ResultRow> rows = batch.judgeAll(profile.get(), List.of(benefit.get()),
                 Map.of(benefitId, store.loadRules(benefitId)), store.loadRegionNames(), store.loadResults(userId),
                 today(), now());
-        store.saveResults(userId, rows);
+        // 조회용 판정은 그대로 반환하되, 그 사이 변경된 프로필의 결과는 덮어쓰지 않는다.
+        store.saveResults(userId, profile.get().profileVersion(), rows);
         return rows.stream().findFirst();
     }
 
