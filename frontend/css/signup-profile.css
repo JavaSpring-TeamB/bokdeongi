@@ -5,7 +5,7 @@
 .signup-profile { display: grid; grid-template-rows: auto auto auto; }
 .signup-profile .assist-step.is-complete { color: var(--color-primary-text); }
 .signup-profile .assist-step.is-complete .assist-step__icon { background: var(--color-primary); color: var(--color-on-primary); }
-#signup-profile-form { display: grid; grid-template-rows: auto auto; gap: var(--space-md); margin-top: var(--space-lg); }
+#signup-profile-form { display: grid; grid-template-rows: auto auto; gap: var(--space-md); margin-top: 20px; }
 .signup-profile__form-scroll { display: grid; align-content: start; gap: 12px; }
 .signup-profile__section { min-width: 0; margin: 0; padding: var(--space-md); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
 .signup-profile__section legend { padding: 0 var(--space-xs); font-size: var(--font-size-description); font-weight: 700; }
@@ -49,6 +49,7 @@
 .signup-profile__unavailable { color: var(--color-text-secondary); }
 .signup-profile__unavailable small { font-size: .75rem; }
 .signup-profile__error { min-height: 22px; margin: 0; color: var(--color-danger-text); font-size: var(--font-size-caption); }
+.signup-profile__error:empty { display: none; }
 .signup-profile__field-error { margin: var(--space-xs) 0 0; color: var(--color-danger-text); font-size: var(--font-size-caption); line-height: 1.45; }
 .signup-profile .signup-form-control :is(input, select)[aria-invalid="true"] { border-color: var(--color-danger-text); }
 .signup-profile .signup-form-control :is(input, select)[aria-invalid="true"]:focus { border-color: var(--color-danger-text); outline-color: var(--color-danger-text); }
