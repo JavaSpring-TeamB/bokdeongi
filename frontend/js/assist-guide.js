@@ -83,8 +83,51 @@
         configureMethods(); renderSteps(); renderNotes(); renderLinks(); renderVisit(); renderCopyCards();
         $('[data-previous-step]').href = window.BokdeongiApplication.assistantUrl(3, state.application.id);
     }
+    function fallbackCopy(value) {
+        const previousFocus = document.activeElement;
+        let field;
+        let selection;
+        let ranges = [];
+        let inputSelection;
+        try {
+            selection = document.getSelection?.();
+            if (selection) {
+                ranges = Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange());
+            }
+            if (typeof previousFocus?.selectionStart === 'number' && typeof previousFocus.setSelectionRange === 'function') {
+                inputSelection = [previousFocus.selectionStart, previousFocus.selectionEnd, previousFocus.selectionDirection];
+            }
+            field = document.createElement('textarea');
+            field.value = value;
+            field.setAttribute('readonly', '');
+            field.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none';
+            document.body.append(field);
+            field.focus();
+            field.select();
+            return document.execCommand('copy') === true;
+        } catch {
+            return false;
+        } finally {
+            try { field?.remove(); } catch {}
+            try { previousFocus?.focus?.({ preventScroll: true }); } catch {}
+            try {
+                if (selection) {
+                    selection.removeAllRanges();
+                    ranges.forEach((range) => selection.addRange(range));
+                }
+                if (inputSelection) previousFocus.setSelectionRange(...inputSelection);
+            } catch {}
+        }
+    }
     async function copyValue(value) {
-        try { if (!navigator.clipboard?.writeText) throw new Error(); await navigator.clipboard.writeText(value); showToast('복사했어요.'); } catch { showToast('복사하지 못했어요. 직접 선택해 복사해 주세요.'); }
+        let copied = false;
+        if (typeof navigator.clipboard?.writeText === 'function') {
+            try { await navigator.clipboard.writeText(value); copied = true; }
+            catch { copied = fallbackCopy(value); }
+        } else {
+            copied = fallbackCopy(value);
+        }
+        showToast(copied ? '복사했어요.' : '복사하지 못했어요. 직접 선택해 복사해 주세요.');
     }
     async function complete() {
         if (state.completing || !window.confirm('공식 신청 절차를 실제로 완료했나요? 확인하면 신청 완료 상태를 저장합니다.')) return;
